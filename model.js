@@ -51,7 +51,7 @@ const OW = (() => {
     return urgency(b)-urgency(a)||(a.due||'9999').localeCompare(b.due||'9999')||a.title.localeCompare(b.title,'en-GB');
   }
   function isToday(t,today=dateKey()){
-    return t.kind!=='project'&&t.status==='open'&&(!!t.plan&&t.plan<=today||!!t.due&&t.due<=today);
+    return t.kind!=='project'&&t.status==='open'&&t.plan===today;
   }
   function archived(t,today=dateKey()){
     const days=(Date.parse(today)-Date.parse(t.doneOn))/864e5;

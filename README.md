@@ -1,15 +1,25 @@
 # overwatch-dashboard
 Organisation Planner
 
-# Overwatch dashboard v2
+# Overwatch dashboard v3
 
 - **Today:** a midnight-to-23:59 timeline with a live UK-time marker. Timed
   events are coloured markers; all-day events sit above the timeline. Hover,
   focus or tap a marker for the name and time.
 - **Work, Home and Personal:** buttons open separate sections. Each section can
   hold projects. Tasks can belong to a project or sit directly in a section.
-- **To do today:** includes open tasks planned or due for today, plus
-  unfinished tasks carried over from earlier days. Highest urgency first (5 is urgent, 1 is whenever).
+- **To do today:** shows today’s calendar events plus open tasks explicitly
+  planned for today. Tasks are sorted by urgency (5 to 1). A deadline alone
+  doesn’t put a task on Today. Unfinished jobs stay in their section to replan.
+- **Add task:** the standalone button opens a form. Check **To do today** to
+  plan it for today, or leave it unchecked to save it in its section. Use
+  **Plan for another day** to set a future date.
+- **Daily planning:** in Work, Home or Personal, select jobs from the whole
+  section or any of its projects, then choose **Add selected to Today**.
+  The jobs remain in their projects, and only the selected ones are planned.
+- **Sample events** are off by default. Turn them on in Settings if you want
+  to try the timeline. After connecting a real calendar, change events in
+  Google Calendar; the dashboard reads them and does not edit them.
 - **Review suggestions:** unchecked by default. Submit explicitly selected
   suggestions to add them to Today. New tasks you enter and save yourself
   are deliberate additions. Tasks captured by chat should normally go to

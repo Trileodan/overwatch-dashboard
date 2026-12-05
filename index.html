@@ -8,9 +8,9 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://accounts.google.com/gsi/client; style-src 'self' https://accounts.google.com/gsi/style; connect-src https://www.googleapis.com https://sheets.googleapis.com https://accounts.google.com/gsi/; frame-src https://accounts.google.com/gsi/; img-src 'self' data:; manifest-src 'self'; base-uri 'none'; object-src 'none'; form-action 'none'">
 <title>Overwatch · Your daily brief</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='15' fill='%23111a1a'/%3E%3Cpath d='M10 33h12l5-14 8 26 5-12h14' fill='none' stroke='%23ceff86' stroke-width='4' stroke-linejoin='round'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="./style.css">
-<script src="./model.js" defer></script>
-<script src="./app.js" defer></script>
+<link rel="stylesheet" href="./style.css?v=3">
+<script src="./model.js?v=3" defer></script>
+<script src="./app.js?v=3" defer></script>
 </head>
 <body>
 <header class="top"><div class="wrap top-in"><button type="button" class="brand" id="brand"><span class="logo" aria-hidden="true">⌁</span> OVERWATCH</button><div class="tools"><span id="mode" class="pill">Demo</span><button type="button" class="quiet" id="settings">Settings</button></div></div></header>
@@ -23,7 +23,8 @@
 <label>Task<input name="title" maxlength="180" required></label>
 <div class="fields"><label>Section<select name="area"><option value="work">Work</option><option value="home">Home</option><option value="personal">Personal</option></select></label><label>Project<select name="project"></select></label></div>
 <div class="fields"><label>Urgency<select name="urgency"><option value="5">5 · Urgent</option><option value="4">4 · High</option><option value="3">3 · Normal</option><option value="2">2 · Low</option><option value="1">1 · Whenever</option></select></label><label>Status<select name="status"><option value="open">Open</option><option value="waiting">Waiting</option><option value="delegated">Delegated</option><option value="review">Needs review</option><option value="suggested">Suggestion</option><option value="done">Completed</option></select></label></div>
-<div class="fields"><label>Do on<input name="plan" type="date"></label><label>Deadline<input name="due" type="date"></label></div>
+<label class="today-toggle"><input name="addToday" type="checkbox"> To do today</label>
+<div class="fields"><label>Plan for another day<input name="plan" type="date"></label><label>Deadline<input name="due" type="date"></label></div>
 <label>Notes<textarea name="notes" maxlength="1400" rows="2"></textarea></label>
 <p class="error" id="formError" role="alert"></p>
 <div class="dialog-actions"><button type="button" class="quiet close">Cancel</button><button class="primary" type="submit">Save task</button></div></form></dialog>
@@ -31,6 +32,7 @@
 <label>Project name<input name="title" maxlength="100" required></label><p class="error" id="projectError" role="alert"></p>
 <div class="dialog-actions"><button type="button" class="quiet close">Cancel</button><button type="submit" class="primary">Create project</button></div></form></dialog>
 <dialog id="setup"><form id="setupForm"><div class="dialog-head"><h2>Connections</h2><button type="button" class="quiet close" aria-label="Close">×</button></div>
+<label id="sampleSetting" class="line-label"><input name="showDemoEvents" type="checkbox"> Show sample calendar events</label>
 <p>The demo is only on this browser. Live mode reads and writes your private Google Sheet and can display selected Google calendars. No task or calendar data is published to GitHub.</p>
 <label>Google OAuth web client ID<input name="client" placeholder="…apps.googleusercontent.com" autocomplete="off"></label>
 <label>Private spreadsheet ID or URL<input name="sheet" autocomplete="off"></label>

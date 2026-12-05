@@ -8,3 +8,10 @@
 .event-marker span{font-size:0}.event-marker span::before{content:"•";font-size:.74rem}.section-button .arrow{font-size:1.24rem;line-height:1}.section-icon{font-family:system-ui,sans-serif}
 .today-actions{display:flex;justify-content:flex-end;margin:12px 0 0}.today-actions .primary{padding:10px 24px;font-size:.97rem;min-height:46px;box-shadow:0 4px 10px #5d46cf30}.today-actions+.section-buttons{margin-top:9px}.today-toggle{display:flex;align-items:center;gap:8px;padding:9px 11px;border-radius:9px;background:#f1edff;color:#4132a0}.today-toggle input{margin:0;accent-color:#5d46cf;width:17px;height:17px}.list-sub{font-size:.67rem;text-transform:uppercase;letter-spacing:.10em;color:var(--soft);background:#f7f6fc;padding:7px 15px;border-bottom:1px solid var(--line)}.calendar-rows{border-bottom:1px solid var(--line)}.calendar-rows:last-child{border-bottom:0}.event-time{font-size:.75rem;font-weight:800;min-width:45px;color:var(--area);font-variant-numeric:tabular-nums}.calendar-task{min-height:47px}.calendar-task a{color:inherit}.row.picked{background:#efebff}.tag.planned{background:#e3f2e7;color:#26593f}.plan-bar{position:sticky;bottom:8px;z-index:5;display:flex;gap:10px;align-items:center;justify-content:space-between;padding:8px 11px;border:1px solid var(--line);border-radius:11px;background:#fff;margin:0 0 9px;box-shadow:0 3px 12px #17192c15}.finish{color:#4d437a;padding-inline:8px}.finish:hover{background:#eef9f2;color:#236849}
 @media(max-width:650px){.today-actions .primary{width:100%}.today-actions{margin-top:8px}}
+
+.sync-state{font-size:.72rem;font-weight:600;color:#d5e2ec;text-align:right}.sync-state:empty,#taskHint:empty{display:none}
+.timeline-switch{margin-top:.35rem;white-space:nowrap;font-weight:700;border:1px solid currentColor}
+.tomorrow-events:not(:empty){border-top:1px solid #ffffff2b;margin-top:.75rem;padding-top:.25rem}
+.tomorrow-events .row{color:inherit;background:none;border-color:#ffffff2b}
+.tomorrow-events .event-time,.tomorrow-events .subtle{color:#e1e3f0}
+@media(max-width:380px){.sync-state{max-width:68px;line-height:1.15}.timeline-switch{font-size:.8rem;padding:.2rem .35rem}}

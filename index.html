@@ -8,12 +8,12 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://accounts.google.com/gsi/client; style-src 'self' https://accounts.google.com/gsi/style; connect-src https://www.googleapis.com https://sheets.googleapis.com https://accounts.google.com/gsi/; frame-src https://accounts.google.com/gsi/; img-src 'self' data:; manifest-src 'self'; base-uri 'none'; object-src 'none'; form-action 'none'">
 <title>Overwatch · Your daily brief</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='15' fill='%23111a1a'/%3E%3Cpath d='M10 33h12l5-14 8 26 5-12h14' fill='none' stroke='%23ceff86' stroke-width='4' stroke-linejoin='round'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="./style.css?v=3">
+<link rel="stylesheet" href="./style.css?v=5">
 <script src="./model.js?v=3" defer></script>
-<script src="./app.js?v=4" defer></script>
+<script src="./app.js?v=5" defer></script>
 </head>
 <body>
-<header class="top"><div class="wrap top-in"><button type="button" class="brand" id="brand"><span class="logo" aria-hidden="true">⌁</span> OVERWATCH</button><div class="tools"><span id="mode" class="pill">Demo</span><button type="button" class="quiet" id="settings">Settings</button></div></div></header>
+<header class="top"><div class="wrap top-in"><button type="button" class="brand" id="brand"><span class="logo" aria-hidden="true">⌁</span> OVERWATCH</button><div class="tools"><span id="syncState" class="sync-state" role="status"></span><span id="mode" class="pill">Demo</span><button type="button" class="quiet" id="settings">Settings</button></div></div></header>
 <main class="wrap">
 <div id="views"></div>
 <p class="notice" id="notice" role="status" aria-live="polite"></p>
@@ -26,8 +26,8 @@
 <label class="today-toggle"><input name="addToday" type="checkbox"> To do today</label>
 <div class="fields"><label>Plan for another day<input name="plan" type="date"></label><label>Deadline<input name="due" type="date"></label></div>
 <label>Notes<textarea name="notes" maxlength="1400" rows="2"></textarea></label>
-<p class="error" id="formError" role="alert"></p>
-<div class="dialog-actions"><button type="button" class="quiet close">Cancel</button><button class="primary" type="submit">Save task</button></div></form></dialog>
+<p class="subtle" id="taskHint"></p><p class="error" id="formError" role="alert"></p>
+<div class="dialog-actions"><button type="button" class="quiet close editor-close-text">Cancel</button><button class="primary" id="taskSubmit" type="submit">Add task</button></div></form></dialog>
 <dialog id="projectEditor"><form id="projectForm"><div class="dialog-head"><h2>New project</h2><button type="button" class="quiet close" aria-label="Close">×</button></div>
 <label>Project name<input name="title" maxlength="100" required></label><p class="error" id="projectError" role="alert"></p>
 <div class="dialog-actions"><button type="button" class="quiet close">Cancel</button><button type="submit" class="primary">Create project</button></div></form></dialog>

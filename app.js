@@ -2,6 +2,7 @@
 const $=(s,base=document)=>base.querySelector(s);
 let calendarCapturedAt='';
 const DEMO='ow.demo.v2', SAMPLES='ow.demo.events', CFG='ow.config.v1', MODE='ow.mode.v1';
+const OUTBOX='ow.pending.v1.';
 const SCOPE='https://www.googleapis.com/auth/spreadsheets', CAL=['https://www.googleapis.com/auth/calendar.calendarlist.readonly','https://www.googleapis.com/auth/calendar.events.readonly'];
 const FMT=(options)=>new Intl.DateTimeFormat('en-GB',{timeZone:OW.TZ,...options});
 const detailDate=FMT({day:'numeric',month:'short'}), clock=FMT({hour:'2-digit',minute:'2-digit'}), weekday=FMT({weekday:'short'}), longDate=FMT({weekday:'long',day:'numeric',month:'long'});
@@ -10,6 +11,7 @@ function put(key,v){localStorage.setItem(key,JSON.stringify(v));}
 function elm(tag,cls,txt){const e=document.createElement(tag);if(cls)e.className=cls;if(txt!=null)e.textContent=txt;return e;}
 function btn(cls,txt,action){const b=elm('button',cls,txt);b.type='button';b.addEventListener('click',action);return b;}
 function dateAt(d){return new Date(d+'T12:00:00Z');}
+function nextDay(day){return new Date(+dateAt(day)+864e5).toISOString().slice(0,10);}
 function label(s){return {work:'Work',home:'Home',personal:'Personal',open:'Open',waiting:'Waiting',delegated:'Delegated',review:'Needs review',done:'Completed'}[s]||s;}
 function route(){const [raw,id]=location.hash.slice(1).split('/');const view=['today','archive','calendar',...OW.AREAS].includes(raw)?raw:'today';return {view,id:OW.AREAS.includes(view)&&/^[A-Za-z0-9_-]{1,100}$/.test(id||'')?id:''};}
 function go(view,id=''){const hash='#'+view+(id?'/'+id:'');if(location.hash!==hash)location.hash=hash;else render();}
@@ -18,7 +20,17 @@ function projectsFor(area){return projectList(area);}
 function projectFor(t){return t.project&&projectList(t.area).find(p=>p.id===t.project);}
 function jobs(){return tasks.filter(t=>t.kind!=='project');}
 let config=get(CFG,{}), mode=get(MODE,'demo')==='live'?'live':'demo', tasks=[], events=[], calendars=[], token='', deadline=0, calendarAllowed=false, loading=false, saving=false, stale=false, seenAt=null, generation=0, selectionVersion=0, pendingRefresh=false, editBase=null, gis=null;
-let banner='', level='';
+let banner='', level='', timelineOffset=0, lastRows=null, editTimer=null;
+function applySetupLink(){
+  const params=new URLSearchParams(location.hash.slice(1));
+  if(!params.has('connect'))return;
+  const [client,sheet,...extra]=params.get('connect').split(',');
+  history.replaceState(null,'',location.pathname+location.search+'#today');
+  if(extra.length||!/^[\w-]+\.apps\.googleusercontent\.com$/.test(client)||!/^[-\w]{15,150}$/.test(sheet||''))return;
+  if(config.client!==client||config.sheet!==sheet){config={client,sheet,useCalendar:false,calendars:{}};put(CFG,config);}
+  mode='live';put(MODE,mode);
+}
+applySetupLink();
 const expanded=new Set(), selected=new Set(), pickedToday=new Set();let projectArea='work';
 const editor=$('#editor'), form=$('#taskForm'), setup=$('#setup'), setupForm=$('#setupForm'), projectEditor=$('#projectEditor'), projectForm=$('#projectForm');
 function status(text='',type=''){banner=text;level=type;const n=$('#notice');n.className='notice '+type;n.textContent=text;}
@@ -56,7 +68,7 @@ function demoEvents(){
 }
 function isLive(){return mode==='live'&&token&&Date.now()<deadline;}
 function clearLive(){
-  generation++; selectionVersion++; pendingRefresh=false; selected.clear(); pickedToday.clear(); token=''; deadline=0;calendarAllowed=false;calendars=[];tasks=[];events=[];calendarCapturedAt='';seenAt=null;stale=false;loading=false;
+  generation++; selectionVersion++; pendingRefresh=false; selected.clear(); pickedToday.clear(); lastRows=null;token=''; deadline=0;calendarAllowed=false;calendars=[];tasks=[];events=[];calendarCapturedAt='';seenAt=null;stale=false;loading=false;
 }
 function showDemo(){
   clearLive(); mode='demo';put(MODE,mode);
@@ -64,7 +76,7 @@ function showDemo(){
   status('');render();
 }
 async function googleRequest(url,options={}){
-  const r=await fetch(url,{...options,cache:'no-store',credentials:'omit',headers:{Authorization:'Bearer '+token,...options.headers}});
+  const r=await fetch(url,{...options,cache:'no-store',credentials:'omit',signal:AbortSignal.timeout(12000),headers:{Authorization:'Bearer '+token,...options.headers}});
   if(!r.ok){const e=new Error(r.status===401?'Google sign-in expired. Reconnect in Settings.':r.status===403?'Google denied access. Check the selected account, API setup, and permissions.':r.status===404?'Google could not find the selected file or calendar.':r.status===429?'Google is rate limiting requests. Try again shortly.':'Google request failed ('+r.status+').');e.status=r.status;throw e;}
   return r.json();
 }
@@ -113,57 +125,100 @@ function calendarSnapshot(rows){
   }
   return {stamp,events:snapshot.sort((a,b)=>a.start.localeCompare(b.start))};
 }
+function pendingRows(){
+  if(!config.sheet)return [];
+  const prefix=OUTBOX+config.sheet+'.', rows=[];
+  for(let i=0;i<localStorage.length;i++){
+    const key=localStorage.key(i); if(!key?.startsWith(prefix))continue;
+    const batch=get(key,[]);
+    if(Array.isArray(batch)&&batch.length&&batch.every(row=>Array.isArray(row)&&row.length===4))rows.push({key,batch});
+  }
+  return rows.sort((a,b)=>a.batch[0][2].localeCompare(b.batch[0][2]));
+}
+function displayRows(rows){
+  tasks=OW.fold([...rows.filter(row=>row[1]!==CALENDAR_SNAPSHOT),...pendingRows().flatMap(p=>p.batch)]);
+}
+function syncLabel(){
+  const el=$('#syncState'), pending=mode==='live'&&pendingRows().length;
+  const next=pending?(saving?'Saving…':!isLive()?'Not synced · reconnect':'Not synced · retrying'):
+    mode==='live'&&isLive()&&seenAt&&!stale?(saving?'Saving…':'Synced'):'';
+  if(el.textContent!==next)el.textContent=next;
+}
+async function flush(rows,rev){
+  const known=new Set(rows.map(r=>r[0]));
+  for(const {key,batch} of pendingRows()){
+    if(rev!==generation)return;
+    const unsent=batch.filter(r=>!known.has(r[0]));
+    if(unsent.length){
+      const checked=await googleRequest(rangeUrl()+':append?valueInputOption=RAW&insertDataOption=INSERT_ROWS&includeValuesInResponse=false',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({values:unsent})});
+      if(rev!==generation)return;
+      if(checked.updates?.updatedRows!==unsent.length)throw new Error('Google has not yet confirmed the save.');
+      for(const row of unsent){rows.push(row);known.add(row[0]);}
+    }
+    localStorage.removeItem(key);
+  }
+}
 async function refresh(withCalendars=true){
   if(mode!=='live')return;
-  if(loading||saving){pendingRefresh=pendingRefresh||withCalendars;return;}
+  if(loading||saving){pendingRefresh=true;return;}
   if(!isLive()){if(token)sessionExpired();return;}
   const rev=generation, selection=selectionVersion;loading=true;
+  const before=JSON.stringify([tasks,events,calendarCapturedAt]), pendingBefore=pendingRows().length, previouslySeen=!!seenAt;
   try{
     const body=await googleRequest(rangeUrl()+'?valueRenderOption=UNFORMATTED_VALUE');
     if(rev!==generation)return;
     const rows=Array.isArray(body.values)?body.values:[];
-    tasks=OW.fold(rows.filter(row=>row[1]!==CALENDAR_SNAPSHOT));seenAt=new Date();stale=false;
+    displayRows(rows); lastRows=rows;seenAt=new Date();stale=false;
+    if(pendingBefore)await flush(rows,rev);
+    if(rev!==generation)return;
+    displayRows(rows);
     if(!config.useCalendar||!calendarAllowed){const snap=calendarSnapshot(rows);events=snap.events;calendarCapturedAt=snap.stamp;}
-    if(level==='error')status('');render();
+    if(level==='error'||pendingBefore)status(pendingBefore?'Changes synced.':'');
+    if(!previouslySeen||before!==JSON.stringify([tasks,events,calendarCapturedAt])||$('#mode').textContent==='Connecting')render();else syncLabel();
     if(withCalendars&&config.useCalendar&&calendarAllowed){
       try{
         const incoming=await pullEvents(config.calendars||{});
         if(rev!==generation||selection!==selectionVersion)return;
-        events=incoming;calendarCapturedAt='';render();
+        if(JSON.stringify(events)!==JSON.stringify(incoming)){events=incoming;calendarCapturedAt='';render();}
       }catch(e){
         if(rev!==generation)return;
         if(e.status===401){sessionExpired();return;}
-        events=[];status('Tasks synced. Calendar unavailable: '+e.message,'error');render();
+        status('Tasks synced. Calendar unavailable: '+e.message,'error');syncLabel();
       }
     }
   }catch(e){
     if(rev!==generation)return;
     if(e.status===401){sessionExpired();return;}
-    stale=true;status('Couldn’t refresh tasks. '+e.message,'error');render();
+    stale=true;status(pendingRows().length?'Changes are on this device. Sync will retry.':'Couldn’t refresh tasks. '+e.message,'error');render();
   }finally{if(rev===generation){loading=false;if(pendingRefresh){pendingRefresh=false;void refresh();}}}
 }
-async function append(changes){
-  const now=new Date().toISOString(),rows=changes.map(({id,patch})=>[crypto.randomUUID(),id,now,JSON.stringify(patch)]);
-  if(mode==='demo'){
-    const data=get(DEMO,demoData());data.push(...rows);put(DEMO,data);tasks=OW.fold(data);return true;
-  }
-  if(!isLive()||!seenAt||stale)throw new Error('Reconnect or refresh before saving.');
-  const rev=generation;
-  const checked=await googleRequest(rangeUrl()+':append?valueInputOption=RAW&insertDataOption=INSERT_ROWS&includeValuesInResponse=false',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({values:rows})});
-  if(rev!==generation)return false;
-  if(checked.updates?.updatedRows!==rows.length)throw new Error('Google did not confirm the write. Refresh before retrying.');
-  tasks=OW.fold([OW.HEADER,...tasks.map(t=>['snapshot-'+t.id,t.id,t.updated,JSON.stringify(t)]),...rows]);return true;
-}
-function writable(){if(mode==='demo'||isLive()&&seenAt&&!stale)return true;openSetup();return false;}
+function writable(){if(mode==='demo'||(isLive()&&seenAt))return true;openSetup();return false;}
 async function save(changes,setError=msg=>status(msg,'error'),message='Saved.'){
   if(saving||!changes.length)return false;
-  saving=true;render();
+  const now=new Date().toISOString(), rows=changes.map(({id,patch})=>[crypto.randomUUID(),id,now,JSON.stringify(patch)]);
+  if(mode==='demo'){
+    const data=get(DEMO,demoData());data.push(...rows);put(DEMO,data);tasks=OW.fold(data);status(message+' In this browser only.');render();return true;
+  }
+  if(!seenAt||!lastRows){setError('Reconnect to Google before editing.');return false;}
+  const key=OUTBOX+config.sheet+'.'+rows[0][0], rev=generation;
+  try{put(key,rows);}catch{setError('This browser could not keep your change. Leave this window open and try again.');return false;}
+  displayRows(lastRows);saving=true;render();
   for(const f of [form,projectForm])$('button[type=submit]',f).disabled=true;
-  try{const ok=await append(changes);if(ok)status(message);return ok;}
-  catch(e){
-    if(e.status===401&&mode==='live')sessionExpired();
-    setError(e instanceof TypeError?'Could not confirm the write. Refresh and check before retrying.':e.message);return false;
-  }finally{saving=false;for(const f of [form,projectForm])$('button[type=submit]',f).disabled=false;render();}
+  try{
+    if(loading||!isLive()||stale){pendingRefresh=true;status('Change queued on this device.','error');return true;}
+    await flush(lastRows,rev);
+    if(rev===generation){displayRows(lastRows);status(message);}
+  }catch(e){
+    if(rev===generation){
+      stale=true;
+      if(e.status===401)sessionExpired();
+      status('Change kept on this device. '+(e.status===401?'Reconnect to sync.':'Sync will retry.'),'error');
+    }
+  }finally{
+    saving=false;for(const f of [form,projectForm])$('button[type=submit]',f).disabled=false;render();
+    if(pendingRefresh&&!loading){pendingRefresh=false;void refresh();}
+  }
+  return true;
 }
 function optionsFor(area,chosen=''){
   const sel=form.elements.project;sel.replaceChildren();
@@ -180,26 +235,40 @@ form.elements.plan.addEventListener('change',()=>{
 function openTask(task=null){
   if(!writable())return;
   const {view,id}=route();
-  editBase=task;form.reset();$('#formError').textContent='';$('#formHeadline').textContent=task?'Edit task':'Add task';
+  clearTimeout(editTimer);editBase=task;form.reset();
+  $('#taskSubmit').textContent=task?'Done':'Add task';$('#taskHint').textContent=task?'Changes save automatically.':'';$('.editor-close-text',form).textContent=task?'Close':'Cancel';$('#formError').textContent='';$('#formHeadline').textContent=task?'Edit task':'Add task';
   const info={area:OW.AREAS.includes(view)?view:'work',project:id,urgency:3,status:'open',plan:'',...task};
   if(task)info.urgency=OW.urgency(task);
   for(const [k,v] of Object.entries(info))if(k!=='project'&&form.elements.namedItem(k))form.elements.namedItem(k).value=v;
   form.elements.addToday.checked=info.plan===OW.dateKey();
   if(form.elements.addToday.checked)form.elements.plan.value='';
   form.elements.plan.disabled=form.elements.addToday.checked;
-  optionsFor(info.area,info.project);editor.showModal();form.elements.title.focus();
+  optionsFor(info.area,info.project);if(task)editBase={...task,urgency:info.urgency};editor.showModal();form.elements.title.focus();
 }
-form.addEventListener('submit',async e=>{
-  e.preventDefault();const desired=Object.fromEntries(new FormData(form));desired.urgency=Number(desired.urgency);
+async function saveTask(close=false){
+  if(!editor.open||saving)return false;
+  const desired=Object.fromEntries(new FormData(form));desired.urgency=Number(desired.urgency);
   desired.plan=desired.addToday?OW.dateKey():(desired.plan||'');
-  if(!desired.title.trim()){$('#formError').textContent='Give the task a name.';return;}
-  const delta=OW.patchFor(editBase,desired);
-  if(!Object.keys(delta).length){editor.close();return;}
-  if(desired.status==='done'&&editBase?.status!=='done')delta.doneOn=OW.dateKey();
-  if(await save([{id:editBase?.id||crypto.randomUUID(),patch:delta}],msg=>$('#formError').textContent=msg)){
-    editor.close();if(mode==='live')void refresh(false);
+  if(!desired.title.trim()){$('#formError').textContent='Give the task a name.';return false;}
+  $('#formError').textContent='';
+  const base=editBase, delta=OW.patchFor(base,desired), id=base?.id||crypto.randomUUID();
+  if(Object.keys(delta).length){
+    if(desired.status==='done'&&base?.status!=='done')delta.doneOn=OW.dateKey();
+    if(!await save([{id,patch:delta}],msg=>$('#formError').textContent=msg))return false;
+    editBase={...base,...OW.clean(desired),id};
+    if(mode==='live')void refresh(false);
   }
-});
+  if(close){clearTimeout(editTimer);editor.close();}
+  return true;
+}
+form.addEventListener('submit',e=>{e.preventDefault();clearTimeout(editTimer);void saveTask(true);});
+function queueTaskEdit(){
+  if(!editBase)return;
+  clearTimeout(editTimer);
+  editTimer=setTimeout(()=>{if(saving)queueTaskEdit();else void saveTask();},550);
+}
+form.addEventListener('input',queueTaskEdit);
+form.addEventListener('change',queueTaskEdit);
 function openProject(area){
   if(!writable())return;
   projectArea=area;projectForm.reset();$('#projectError').textContent='';projectEditor.showModal();projectForm.elements.title.focus();
@@ -251,10 +320,11 @@ function eventListRow(e,today){
   if(link){title.href=link;title.target='_blank';title.rel='noopener noreferrer';}
   body.append(title);row.append(badge,body,elm('span','tag area',label(e.area)));return row;
 }
-function dayTimeline(today){
+function dayTimeline(today,isTomorrow=false){
   const p=elm('section','timeline'),head=elm('div','timeline-head'),left=elm('div',''),right=elm('div','now');
-  left.append(elm('div','eyebrow',longDate.format(dateAt(today))),elm('h1','','Today'));
-  const time=elm('strong','','');time.id='currentTime';right.append(time,elm('span','micro','UK time'));
+  left.append(elm('div','eyebrow',longDate.format(dateAt(today))),elm('h1','',isTomorrow?'Tomorrow':'Today'));
+  const switchDay=btn('quiet timeline-switch',isTomorrow?'← Today':'Tomorrow →',()=>{timelineOffset=Number(!isTomorrow);render();$('.timeline-switch')?.focus();});
+  if(!isTomorrow){const time=elm('strong','','');time.id='currentTime';right.append(time,elm('span','micro','UK time'));}right.append(switchDay);
   head.append(left,right);p.append(head);
   const allday=elm('div','allday'),grid=elm('div','time-grid'),tick=elm('div','ticks'),rules=elm('div','grid-ticks'),track=elm('div','track');
   const tooltip=elm('div','event-card');tooltip.id='eventInfo';tooltip.hidden=true;
@@ -305,7 +375,8 @@ function dayTimeline(today){
     tick.append(elm('span',[1,2,4,5].includes(i)?'minor':'',t));rules.append(elm('i',''));
   }
   grid.style.setProperty('--lanes',Math.max(1,laneEnds.length));
-  track.append(elm('span','time-fill'));grid.append(rules,track,elm('div','cursor'),tick);p.append(allday,grid,tooltip);
+  grid.append(rules,track);if(!isTomorrow){track.append(elm('span','time-fill'));grid.append(elm('div','cursor'));}grid.append(tick);p.append(allday,grid,tooltip);
+  if(isTomorrow){const summary=elm('div','tomorrow-events');if(calendarCapturedAt){const c=new Date(calendarCapturedAt);summary.append(elm('p','subtle','Calendar snapshot · '+detailDate.format(c)+' at '+clock.format(c)));}if(!current.length)summary.append(elm('p','subtle',mode==='live'&&!calendarCapturedAt&&!config.useCalendar?'No morning calendar snapshot yet.':'No events scheduled.'));else for(const e of current)summary.append(eventListRow(e,today));p.append(summary);}
   return p;
 }
 function sections(){
@@ -413,21 +484,21 @@ function header(view,title,back='today',backText='← Today',button=null){
 function render(){
   const {view,id}=route(),today=OW.dateKey(),root=$('#views');renderedDay=today;root.replaceChildren();
   $('#mode').textContent=mode==='demo'?'Demo':isLive()?(seenAt&&!stale?'Live':'Connecting'):'Locked';
-  $('#refresh').hidden=mode==='demo';$('#archive').hidden=view==='archive';$('#calendar').hidden=view==='calendar';
+  syncLabel();$('#refresh').hidden=mode==='demo';$('#archive').hidden=view==='archive';$('#calendar').hidden=view==='calendar';
   if(mode==='live'&&(!isLive()||!seenAt)){
-    root.append(header('','Overwatch'),list(isLive()?'Waiting for sync':'Private dashboard',[],{empty:isLive()?'Check your TaskLog or refresh.':'Sign in to view your list.',button:btn('primary','Settings',openSetup)}));return;
+    root.append(header('','Overwatch'),list(isLive()?'Waiting for sync':'Private dashboard',[],{empty:isLive()?'Check your TaskLog or refresh.':'Sign in to view your list.',button:btn('primary',config.client&&config.sheet?'Connect to Google':'Settings',()=>{openSetup();if(config.client&&config.sheet)setupForm.requestSubmit();})}));return;
   }
   const add=btn('primary','＋ Add task',()=>openTask(null));add.disabled=saving;
   const all=jobs();
   if(view==='today'){
     const actions=elm('div','today-actions');actions.append(add);
-    root.append(dayTimeline(today),actions,sections(),list('To do today',all.filter(t=>OW.isToday(t,today)).sort(OW.compare),{today,calendar:eventsOnDay(today),empty:'Nothing planned today.'}),
+    root.append(dayTimeline(timelineOffset?nextDay(today):today,!!timelineOffset),actions,sections(),list('To do today',all.filter(t=>OW.isToday(t,today)).sort(OW.compare),{today,calendar:eventsOnDay(today),empty:'Nothing planned today.'}),
       suggestionReview(all.filter(t=>t.status==='suggested').sort(OW.compare),today));updateClock();updateSubmission();return;
   }
   if(view==='calendar'){
     root.append(header('','Calendar'));
     const calendar=elm('section','list'),h=elm('div','list-head');
-    h.append(elm('h2','','Next 14 days'));calendar.append(h);
+    h.append(elm('h2','','Upcoming'));calendar.append(h);
     const ordered=events.filter(e=>e.allDay?(e.end||e.start)>=today:OW.dateKey(new Date(e.end||e.start))>=today);
     for(const e of ordered){
       const d=e.allDay?dateAt(e.start):new Date(e.start),n=elm('article','row '+e.area),body=elm('div','row-body'),meta=elm('p','row-meta');
@@ -526,7 +597,7 @@ setupForm.addEventListener('submit',async e=>{
     oauth.requestAccessToken({prompt:'select_account'});
   }catch(err){button.disabled=false;er.textContent=err.message;}
 });
-$('#brand').addEventListener('click',()=>go('today'));
+$('#brand').addEventListener('click',()=>{timelineOffset=0;go('today');});
 $('#archive').addEventListener('click',()=>go('archive'));
 $('#calendar').addEventListener('click',()=>go('calendar'));
 $('#settings').addEventListener('click',openSetup);
@@ -537,11 +608,21 @@ setupForm.elements.showDemoEvents.addEventListener('change',()=>{
 });
 $('#refresh').addEventListener('click',()=>isLive()?refresh():openSetup());
 $('#demo').addEventListener('click',()=>{if(saving)return;setup.close();showDemo();});
-$('#logout').addEventListener('click',()=>{if(saving)return;clearLive();form.reset();config={};localStorage.removeItem(CFG);setup.close();status('Disconnected. Reconnect in Settings or switch to demo.');render();});
-for(const d of [editor,setup,projectEditor])for(const b of d.querySelectorAll('.close'))b.addEventListener('click',()=>{if(!saving)d.close();});
-for(const d of [editor,projectEditor])d.addEventListener('cancel',e=>{if(saving)e.preventDefault();});
+$('#logout').addEventListener('click',()=>{if(saving)return;clearLive();form.reset();config={};localStorage.removeItem(CFG);setup.close();status('Disconnected. Reopen your private setup link to sync again.');render();});
+function closeDialog(d){
+  if(saving)return;
+  if(d===editor&&editBase){
+    clearTimeout(editTimer);
+    if(!form.elements.title.value.trim())form.elements.title.value=editBase.title;
+    void saveTask(true);
+  }else d.close();
+}
+for(const d of [editor,setup,projectEditor])for(const b of d.querySelectorAll('.close'))b.addEventListener('click',()=>closeDialog(d));
+for(const d of [editor,projectEditor])d.addEventListener('cancel',e=>{e.preventDefault();closeDialog(d);});
 window.addEventListener('hashchange',render);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&mode==='live')void refresh();});
-setInterval(()=>{if(mode==='live'&&token&&!isLive())sessionExpired();else if(!document.hidden&&mode==='live')void refresh();},60000);
+window.addEventListener('online',()=>{if(mode==='live')void refresh();});
+window.addEventListener('storage',e=>{if(mode==='live'&&e.key?.startsWith(OUTBOX+config.sheet+'.'))void refresh(false);});
+setInterval(()=>{if(mode==='live'&&token&&!isLive()&&!saving)sessionExpired();else if(!document.hidden&&mode==='live')void refresh();},20000);
 setInterval(()=>{if(document.hidden)return;if(renderedDay!==OW.dateKey()){if(mode==='demo')events=get(SAMPLES,false)?demoEvents():[];render();}else updateClock();},15000);
-if(mode==='demo')showDemo();else{status('Live mode is locked. Reconnect to Google in Settings.');render();}
+if(mode==='demo')showDemo();else{render();if(config.client)void loadGis().catch(()=>{});}

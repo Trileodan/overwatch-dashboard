@@ -1,11 +1,12 @@
 # overwatch-dashboard
 Organisation Planner
 
-# Overwatch dashboard v3
+# Overwatch dashboard v5
 
 - **Today:** a midnight-to-23:59 timeline with a live UK-time marker. Timed
   events are coloured markers; all-day events sit above the timeline. Hover,
-  focus or tap a marker for the name and time.
+  focus or tap a marker for the name and time. Use **Tomorrow →** to see
+  tomorrow's timeline and event list.
 - **Work, Home and Personal:** buttons open separate sections. Each section can
   hold projects. Tasks can belong to a project or sit directly in a section.
 - **To do today:** shows today’s calendar events plus open tasks explicitly
@@ -27,7 +28,19 @@ Organisation Planner
 - **Archive:** the dashboard drops completed tasks from view after 30 calendar
   days. Underlying operation rows are retained privately in Google Sheets.
   There is no automatic permanent deletion or compaction in this version.
-- **Calendar:** next 14 days in a separate utility view.
+- **Calendar:** upcoming events from the last saved snapshot, in a separate utility view.
+
+## Shared list and autosave
+
+Open the dashboard on each device and connect the same Google account and
+private Sheet. An optional private setup link can prefill the connection
+identifiers. The link grants no access; only authorised Google accounts
+can read or write the Sheet. Keep the setup link out of public places.
+
+Edits to existing tasks autosave. New tasks and suggestions still need an
+intentional Add or Submit. Active devices check for changes every 20 seconds
+and when brought back to the foreground. A failed write stays on that device
+until it can sync. **Synced** means no local changes are waiting to upload.
 
 ## Preview and publish
 
@@ -65,7 +78,7 @@ GitHub handles the site code. Google protects the real tasks and calendars.
    choose its section. Keep the Sheet restricted.
 4. Test add/complete both ways in the **exact** Overwatch conversation.
    In the chat create a test suggestion, refresh or wait for the dashboard to
-   refresh (about a minute while open), select and submit it, then complete it.
+   refresh (about 20 seconds while open), select and submit it, then complete it.
    Read the completed ID back from chat. Reverse the flow with a dashboard-created
    test task. Test this Dot separately if you want to dictate to it as well.
    Verify signed-out access and both an all-day and a timed calendar event.
@@ -79,7 +92,7 @@ Google scopes: `https://www.googleapis.com/auth/spreadsheets`,
 `https://www.googleapis.com/auth/calendar.events.readonly`. The Sheets grant
 is broader than one file, but the app only reads/writes the configured sheet.
 Calendar access is read-only. The browser saves connection identifiers but
-does not persist Google tokens or live data. Reload or token expiry requires
+does not persist the Google token or synced task list. Reload or token expiry requires
 sign-in again. Google Account's third-party connections can revoke the grant.
 
 [Google Identity client setup](https://developers.google.com/identity/oauth2/web/guides/get-google-api-clientid) ·

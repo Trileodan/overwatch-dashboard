@@ -15,3 +15,17 @@
 .tomorrow-events .row{color:inherit;background:none;border-color:#ffffff2b}
 .tomorrow-events .event-time,.tomorrow-events .subtle{color:#e1e3f0}
 @media(max-width:380px){.sync-state{max-width:68px;line-height:1.15}.timeline-switch{font-size:.8rem;padding:.2rem .35rem}}
+
+.focus-panel{margin-top:12px;padding-top:8px;border-top:1px solid #ffffff2b}
+.focus-head{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.focus-title{font-weight:700;font-size:.88rem;color:#f5f0ff}
+.focus-edit{border:1px solid #ffffff62;font-size:.78rem;color:#fff}
+.focus-rail{height:7px;background:#ffffff20;border-radius:6px;overflow:hidden;position:relative;margin:7px 0 0}
+.focus-segment{position:absolute;left:var(--block-left);width:var(--block-width);height:100%;border-inline-end:1px solid #302560;background:#aea2ff}
+.focus-segment.home{background:#73d7aa}.focus-segment.personal{background:#f2a0ca}
+.focus-details{font-size:.78rem;color:#eee9ff;margin-top:5px}
+.focus-details summary{cursor:pointer}.focus-entries{margin:4px 0;padding-left:19px}
+.block-input-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1fr) auto;gap:6px;align-items:end;margin-top:8px}
+.block-input-row label,.block-input-row input,.block-input-row select{min-width:0;width:100%;box-sizing:border-box}
+.block-input-row .remove-block{min-width:30px;padding-inline:4px;font-size:1.25rem}
+@media(max-width:400px){.block-input-row input,.block-input-row select{padding-inline:4px;font-size:.87rem}.block-input-row{gap:4px}}

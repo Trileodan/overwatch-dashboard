@@ -50,6 +50,36 @@ const OW = (() => {
   function compare(a,b) {
     return urgency(b)-urgency(a)||(a.due||'9999').localeCompare(b.due||'9999')||a.title.localeCompare(b.title,'en-GB');
   }
+  const BLOCK_ID='overwatch-time-blocks-';
+  function dayIndex(day){return new Date(day+'T12:00:00Z').getUTCDay();}
+  function cleanBlocks(input){
+    if(!Array.isArray(input)||input.length>24)return null;
+    const sorted=[];
+    for(const b of input){
+      if(!b||!AREAS.includes(b.area)||!Number.isInteger(b.start)||!Number.isInteger(b.end)||b.start<0||b.end>1440||b.start>=b.end)return null;
+      sorted.push({area:b.area,start:b.start,end:b.end});
+    }
+    sorted.sort((a,b)=>a.start-b.start);
+    return sorted.some((b,i)=>i&&b.start<sorted[i-1].end)?null:sorted;
+  }
+  function schedule(rows){
+    const week=Array.from({length:7},()=>[]), seen=new Set();
+    for(const row of rows.slice(1)){
+      const [op,id,,payload]=row;
+      if(typeof id!=='string'||!id.startsWith(BLOCK_ID)||!/^[0-6]$/.test(id.slice(BLOCK_ID.length))||seen.has(op))continue;
+      let blocks;try{blocks=cleanBlocks(JSON.parse(payload)?.blocks);}catch{continue;}
+      if(!blocks)continue;
+      seen.add(op);week[Number(id.slice(BLOCK_ID.length))]=blocks;
+    }
+    return week;
+  }
+  function activeArea(blocks,now){const min=minuteOfDay(now);return blocks?.find(b=>b.start<=min&&min<b.end)?.area||'';}
+  function compareForPeriod(a,b,area){
+    const urgent=Number(urgency(b)===5)-Number(urgency(a)===5);
+    if(urgent)return urgent;
+    if(!area||urgency(a)===5)return compare(a,b);
+    return Number(b.area===area)-Number(a.area===area)||compare(a,b);
+  }
   function isToday(t,today=dateKey()){
     return t.kind!=='project'&&t.status==='open'&&t.plan===today;
   }
@@ -74,6 +104,6 @@ const OW = (() => {
   function patchFor(old,desired) {
     const patch=clean(desired);return Object.fromEntries(Object.entries(patch).filter(([k,v])=>!old||old[k]!==v));
   }
-  return {HEADER,AREAS,STATUSES,PRIORITIES,TZ,dateKey,validDate,clean,fold,urgency,compare,isToday,archived,minuteOfDay,startOfDay,patchFor};
+  return {HEADER,AREAS,STATUSES,PRIORITIES,TZ,dateKey,validDate,clean,fold,urgency,compare,isToday,archived,minuteOfDay,startOfDay,patchFor,BLOCK_ID,dayIndex,cleanBlocks,schedule,activeArea,compareForPeriod};
 })();
 if(typeof module!=='undefined') module.exports=OW;

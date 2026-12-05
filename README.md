@@ -1,7 +1,7 @@
 # overwatch-dashboard
 Organisation Planner
 
-# Overwatch dashboard v5
+# Overwatch dashboard v6
 
 - **Today:** a midnight-to-23:59 timeline with a live UK-time marker. Timed
   events are coloured markers; all-day events sit above the timeline. Hover,
@@ -10,7 +10,7 @@ Organisation Planner
 - **Work, Home and Personal:** buttons open separate sections. Each section can
   hold projects. Tasks can belong to a project or sit directly in a section.
 - **To do today:** shows today’s calendar events plus open tasks explicitly
-  planned for today. Tasks are sorted by urgency (5 to 1). A deadline alone
+  planned for today. Tasks use urgency and any current time block. A deadline alone
   doesn’t put a task on Today. Unfinished jobs stay in their section to replan.
 - **Add task:** the standalone button opens a form. Check **To do today** to
   plan it for today, or leave it unchecked to save it in its section. Use
@@ -29,6 +29,15 @@ Organisation Planner
   days. Underlying operation rows are retained privately in Google Sheets.
   There is no automatic permanent deletion or compaction in this version.
 - **Calendar:** upcoming events from the last saved snapshot, in a separate utility view.
+
+## Weekly time blocks
+
+Use **Set time blocks** below the timeline. Choose a weekday, add non-overlapping
+Work, Home and Personal blocks, and save. Blocks repeat weekly in UK time and sync
+through the same private spreadsheet. Today shows the active category; Tomorrow
+shows its schedule without changing how today's jobs are sorted. Urgency 5 always
+comes first; otherwise the current category leads, with urgency sorting each group.
+Outside a block, regular urgency order applies.
 
 ## Shared list and autosave
 

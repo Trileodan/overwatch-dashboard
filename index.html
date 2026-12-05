@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#111a1a">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://accounts.google.com/gsi/client; style-src 'self' https://accounts.google.com/gsi/style; connect-src https://www.googleapis.com https://sheets.googleapis.com https://accounts.google.com/gsi/; frame-src https://accounts.google.com/gsi/; img-src 'self' data:; manifest-src 'self'; base-uri 'none'; object-src 'none'; form-action 'none'">
+<title>Overwatch · Your daily brief</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='15' fill='%23111a1a'/%3E%3Cpath d='M10 33h12l5-14 8 26 5-12h14' fill='none' stroke='%23ceff86' stroke-width='4' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="./style.css">
+<script src="./model.js" defer></script>
+<script src="./app.js" defer></script>
+</head>
+<body>
+<header class="top"><div class="wrap top-in"><button type="button" class="brand" id="brand"><span class="logo" aria-hidden="true">⌁</span> OVERWATCH</button><div class="tools"><span id="mode" class="pill">Demo</span><button type="button" class="quiet" id="settings">Settings</button></div></div></header>
+<main class="wrap">
+<div id="views"></div>
+<p class="notice" id="notice" role="status" aria-live="polite"></p>
+<footer><div><button type="button" id="archive" class="quiet">Archive</button><button type="button" id="calendar" class="quiet">Calendar</button></div><button type="button" id="refresh" class="quiet" hidden>Refresh now</button></footer>
+</main>
+<dialog id="editor"><form id="taskForm"><div class="dialog-head"><h2 id="formHeadline">Add task</h2><button type="button" class="quiet close" aria-label="Close">×</button></div>
+<label>Task<input name="title" maxlength="180" required></label>
+<div class="fields"><label>Section<select name="area"><option value="work">Work</option><option value="home">Home</option><option value="personal">Personal</option></select></label><label>Project<select name="project"></select></label></div>
+<div class="fields"><label>Urgency<select name="urgency"><option value="5">5 · Urgent</option><option value="4">4 · High</option><option value="3">3 · Normal</option><option value="2">2 · Low</option><option value="1">1 · Whenever</option></select></label><label>Status<select name="status"><option value="open">Open</option><option value="waiting">Waiting</option><option value="delegated">Delegated</option><option value="review">Needs review</option><option value="suggested">Suggestion</option><option value="done">Completed</option></select></label></div>
+<div class="fields"><label>Do on<input name="plan" type="date"></label><label>Deadline<input name="due" type="date"></label></div>
+<label>Notes<textarea name="notes" maxlength="1400" rows="2"></textarea></label>
+<p class="error" id="formError" role="alert"></p>
+<div class="dialog-actions"><button type="button" class="quiet close">Cancel</button><button class="primary" type="submit">Save task</button></div></form></dialog>
+<dialog id="projectEditor"><form id="projectForm"><div class="dialog-head"><h2>New project</h2><button type="button" class="quiet close" aria-label="Close">×</button></div>
+<label>Project name<input name="title" maxlength="100" required></label><p class="error" id="projectError" role="alert"></p>
+<div class="dialog-actions"><button type="button" class="quiet close">Cancel</button><button type="submit" class="primary">Create project</button></div></form></dialog>
+<dialog id="setup"><form id="setupForm"><div class="dialog-head"><h2>Connections</h2><button type="button" class="quiet close" aria-label="Close">×</button></div>
+<p>The demo is only on this browser. Live mode reads and writes your private Google Sheet and can display selected Google calendars. No task or calendar data is published to GitHub.</p>
+<label>Google OAuth web client ID<input name="client" placeholder="…apps.googleusercontent.com" autocomplete="off"></label>
+<label>Private spreadsheet ID or URL<input name="sheet" autocomplete="off"></label>
+<label class="line-label"><input name="useCalendar" type="checkbox"> Show Google Calendar events</label>
+<p class="subtle">Live mode needs one-time Google Cloud setup. See the setup guide in the dashboard files. Google’s Sheets permission is not limited to this one file; the dashboard only requests rows from the configured file.</p>
+<div id="calendarPicker"></div>
+<p class="error" id="setupError" role="alert"></p>
+<div class="dialog-actions"><button type="button" id="demo" class="quiet">Use demo</button><button type="button" id="logout" class="quiet" hidden>Disconnect</button><button class="primary" type="submit">Connect to Google</button></div></form></dialog>
+</body>
+</html>

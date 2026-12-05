@@ -1,2 +1,115 @@
 # overwatch-dashboard
 Organisation Planner
+
+# Overwatch dashboard v2
+
+- **Today:** a midnight-to-23:59 timeline with a live UK-time marker. Timed
+  events are coloured markers; all-day events sit above the timeline. Hover,
+  focus or tap a marker for the name and time.
+- **Work, Home and Personal:** buttons open separate sections. Each section can
+  hold projects. Tasks can belong to a project or sit directly in a section.
+- **To do today:** includes open tasks planned or due for today, plus
+  unfinished tasks carried over from earlier days. Highest urgency first (5 is urgent, 1 is whenever).
+- **Review suggestions:** unchecked by default. Submit explicitly selected
+  suggestions to add them to Today. New tasks you enter and save yourself
+  are deliberate additions. Tasks captured by chat should normally go to
+  Review unless you explicitly say to skip review.
+- **Archive:** the dashboard drops completed tasks from view after 30 calendar
+  days. Underlying operation rows are retained privately in Google Sheets.
+  There is no automatic permanent deletion or compaction in this version.
+- **Calendar:** next 14 days in a separate utility view.
+
+## Preview and publish
+
+Open `index.html` from the unzipped folder or serve it locally with
+`python -m http.server 8000` and visit `http://localhost:8000`.
+The fictional demo saves only on the current browser; it never mixes with
+the shared list.
+
+Put only `index.html`, `style.css`, `model.js`, `app.js` and `.nojekyll`
+in the root of a new GitHub repo. In **Settings → Pages**, choose **Deploy
+from a branch**, choose your default branch and **/(root)**. If replacing
+the original dashboard, replace the four app files together. The V1 demo
+stays on your browser but is not imported. Existing TaskLog rows still read.
+
+[GitHub Pages setup](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site)
+
+**Do not publish your workbook, task exports, calendar details or credentials.**
+GitHub handles the site code. Google protects the real tasks and calendars.
+
+## Set up a test before migrating
+
+1. Start with a disposable **restricted** Google Sheet. Name its first tab
+   `TaskLog` and set A1:D1 to:
+   `operation_id | task_id | recorded_at | patch_json`.
+2. Enable Google Sheets API and optionally Google Calendar API in a Cloud
+   project you control. Set up the OAuth consent screen (for a personal project
+   in testing, add your Google account as a test user). Create a **Web application**
+   OAuth client. Authorise the site's origin only, for example
+   `https://YOUR-USERNAME.github.io`, without a repo path. Add
+   `http://localhost:8000` for local tests if wanted.
+3. In dashboard **Settings**, enter the public OAuth client ID and the
+   spreadsheet URL. No client secret is needed or should be shared. For
+   calendar events tick the Calendar option then assign each desired calendar
+   to Work, Home or Personal. The dashboard reads a calendar only after you
+   choose its section. Keep the Sheet restricted.
+4. Test add/complete both ways in the **exact** Overwatch conversation.
+   In the chat create a test suggestion, refresh or wait for the dashboard to
+   refresh (about a minute while open), select and submit it, then complete it.
+   Read the completed ID back from chat. Reverse the flow with a dashboard-created
+   test task. Test this Dot separately if you want to dictate to it as well.
+   Verify signed-out access and both an all-day and a timed calendar event.
+5. After those tests, use the private migration workbook to create a native
+   Google Sheet, or transfer the approved rows. Keep the original register
+   intact until you've checked the migrated list. Do not upload either
+   migration workbook to GitHub.
+
+Google scopes: `https://www.googleapis.com/auth/spreadsheets`,
+`https://www.googleapis.com/auth/calendar.calendarlist.readonly` and
+`https://www.googleapis.com/auth/calendar.events.readonly`. The Sheets grant
+is broader than one file, but the app only reads/writes the configured sheet.
+Calendar access is read-only. The browser saves connection identifiers but
+does not persist Google tokens or live data. Reload or token expiry requires
+sign-in again. Google Account's third-party connections can revoke the grant.
+
+[Google Identity client setup](https://developers.google.com/identity/oauth2/web/guides/get-google-api-clientid) ·
+[Google Drive app for ChatGPT](https://help.openai.com/en/articles/10929079-google-drive-app-and-setup-in-chatgpt)
+
+## Instructions for the two chats once access is verified
+
+> Keep the scheduled Overwatch morning report independent. It should continue
+> the existing Slack and Calendar briefing even when the task sheet is down
+> or disconnected. Do not have the scheduled job read or write the task sheet.
+>
+> For on-demand task updates in this conversation, use [PRIVATE SHEET LINK],
+> tab TaskLog, as the single shared list. For captured and extracted jobs,
+> append suggestions only when I ask to send them for review. Never add
+> every finding by default. Proposed jobs start as suggested; leave them out
+> of Today's list until I select and submit them on the dashboard, or I
+> explicitly approve adding the specific job directly. If I say a job is
+> complete, find the existing task by ID/title and append a completion patch.
+> Confirm each write only after seeing the new row. Ask if the task match or
+> section is unclear. If this chat has no verified write access, say so;
+> never claim it was saved or create a parallel list.
+
+### TaskLog format
+
+Rows: `operation_id`, `task_id`, `recorded_at` (UTC ISO timestamp),
+`patch_json`. Use unique operation IDs, stable task IDs, and raw text cells.
+Merge patches in row order by task ID. Ignore duplicate operation IDs; do not
+sort, delete or overwrite earlier rows. Store only the fields that changed.
+
+- Areas `work`, `home`, `personal`.
+- Status `suggested`, `open`, `waiting`, `delegated`, `review`, `done` or
+  `dismissed`. `review` is an old or uncertain record, not a fresh suggestion.
+- `urgency`: integer 1–5. V1 `priority` falls back to 5 for top and 3 otherwise.
+- `plan`, `due`, `doneOn`: UK dates as YYYY-MM-DD; empty string clears.
+- `project`: stable project ID in same area, or empty for no project.
+  A project is a separate row entity with `{"kind":"project","title":"Policies","area":"work"}`.
+- Example captured suggestion: `{"title":"Review the lone worker policy","area":"work","status":"suggested","urgency":4}`.
+- Example approval for Today: `{"status":"open","plan":"2026-12-05"}`.
+- Example completion for existing ID: `{"status":"done","doneOn":"2026-12-05"}`.
+  Replace the example date with the actual UK date.
+
+Do not retire the older register or change the morning automation before verifying
+the new list. Read-only access or creation of a new file is not a shared write.

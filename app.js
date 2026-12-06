@@ -13,7 +13,7 @@ function btn(cls,txt,action){const b=elm('button',cls,txt);b.type='button';b.add
 function dateAt(d){return new Date(d+'T12:00:00Z');}
 function nextDay(day){return new Date(+dateAt(day)+864e5).toISOString().slice(0,10);}
 function label(s){return {work:'Work',home:'Home',personal:'Personal',open:'To do',waiting:'Blocked',delegated:'Delegated',review:'Needs a check',done:'Completed'}[s]||s;}
-function route(){const [raw,id]=location.hash.slice(1).split('/');const view=['today','archive','calendar',...OW.AREAS].includes(raw)?raw:'today';return {view,id:OW.AREAS.includes(view)&&/^[A-Za-z0-9_-]{1,100}$/.test(id||'')?id:''};}
+function route(){const [raw,id]=location.hash.slice(1).split('/');const view=['today','archive','calendar','inbox',...OW.AREAS].includes(raw)?raw:'today';return {view,id:OW.AREAS.includes(view)&&/^[A-Za-z0-9_-]{1,100}$/.test(id||'')?id:''};}
 function go(view,id=''){const hash='#'+view+(id?'/'+id:'');if(location.hash!==hash)location.hash=hash;else render();}
 function projectList(area){return tasks.filter(t=>t.kind==='project'&&t.area===area&&t.status!=='dismissed').sort(OW.compare);}
 function projectsFor(area){return projectList(area);}
@@ -22,7 +22,7 @@ function jobs(){return tasks.filter(t=>t.kind!=='project');}
 let config=get(CFG,{}), mode=get(MODE,'demo')==='live'?'live':'demo', tasks=[], events=[], calendars=[], token='', deadline=0, calendarAllowed=false, loading=false, syncing=false, stale=false, seenAt=null, generation=0, selectionVersion=0, pendingRefresh=false, editBase=null, gis=null;
 const requests=new Map();
 let savedMessage='', lastSavedMs=0;
-let banner='', level='', timelineOffset=0, lastRows=null, editTimer=null;
+let inboxCategory='all', banner='', level='', timelineOffset=0, lastRows=null, editTimer=null;
 let week=OW.schedule([]), renderedFocus='';
 function applySetupLink(){
   const params=new URLSearchParams(location.hash.slice(1));
@@ -177,7 +177,7 @@ function syncLabel(){
 async function flush(rows,rev){
   const known=new Set(rows.map(r=>r[0]));
   for(const {key,batch} of pendingRows()){
-    if(rev!==generation)return;
+    if(rev!==generation||!isLive())return;
     const unsent=batch.filter(r=>!known.has(r[0]));
     if(unsent.length){
       const checked=await googleRequest(rangeUrl()+':append?valueInputOption=RAW&insertDataOption=INSERT_ROWS&includeValuesInResponse=false',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({values:unsent})});
@@ -197,7 +197,7 @@ async function refresh(withCalendars=true){
   try{
     const body=await googleRequest(rangeUrl()+'?valueRenderOption=UNFORMATTED_VALUE');
     if(rev!==generation||!isLive())return;
-    const rows=Array.isArray(body.values)?body.values:[];
+    let rows=Array.isArray(body.values)?body.values:[];
     if(OW.HEADER.some((key,i)=>rows[0]?.[i]!==key))throw new Error('Check the TaskLog headers in the connected Sheet.');
     displayRows(rows);lastRows=rows;seenAt=new Date();stale=false;
     const pending=pendingRows().length;
@@ -205,9 +205,20 @@ async function refresh(withCalendars=true){
     if(!previouslySeen||before!==JSON.stringify([tasks,events,calendarCapturedAt,week])||$('#mode').textContent!=='Live')render();
     if(pending){
       syncing=true;syncLabel();
-      await flush(rows,rev);
+      const send=async()=>{
+        if(rev!==generation||!isLive()||!pendingRows().length)return;
+        // Another dashboard tab can have synced since our initial read.
+        const current=await googleRequest(rangeUrl()+'?valueRenderOption=UNFORMATTED_VALUE');
+        if(rev!==generation||!isLive())return;
+        if(OW.HEADER.some((key,i)=>current.values?.[0]?.[i]!==key))throw new Error('Check the TaskLog headers in the connected Sheet.');
+        rows=current.values;lastRows=rows;
+        await flush(rows,rev);
+      };
+      if(navigator.locks)await navigator.locks.request('overwatch-sheet:'+config.sheet,{ifAvailable:true},lock=>lock?send():undefined);
+      else await send();
       if(rev!==generation||!isLive())return;
-      displayRows(rows);
+      const beforeWrite=JSON.stringify([tasks,week]);displayRows(rows);
+      if(beforeWrite!==JSON.stringify([tasks,week]))render();
       if(!pendingRows().length){status(savedMessage||'Changes synced.');savedMessage='';}
     }else if(level==='error'||banner==='Connecting…'){status('');}
     syncing=false;syncLabel();
@@ -543,8 +554,26 @@ function urgencyTag(item,compact=false){
   tag.append(elm('b','',String(u)));if(!compact)tag.append(document.createTextNode(' · '+urgencyNames[u]));
   return tag;
 }
-function taskRow(t,{candidate=false,planning=false,scope='today',today=OW.dateKey()}={}){
-  const row=elm('div','row '+t.area+(t.status==='done'?' done':''));row.dataset.task=t.id;
+function sourceFrom(notes){
+  for(const match of notes.matchAll(/https:\/\/[^\s<>\)\]]+/g)){
+    try {
+      const u=new URL(match[0].replace(/[.,;]+$/,''));
+      if(u.protocol!=='https:'||u.port||u.username||u.password)continue;
+      const slack=(u.hostname==='slack.com'||u.hostname.endsWith('.slack.com'))&&/^\/archives\/[A-Z0-9]+\/p\d+$/i.test(u.pathname);
+      const chat=u.hostname==='chatgpt.com'&&/^\/c\/[a-f0-9-]+$/i.test(u.pathname)&&u.searchParams.has('messageId');
+      if(slack||chat)return {raw:match[0],url:u.href};
+    }catch{}
+  }
+  return null;
+}
+async function resolveInbox(t,keep){
+  if(!writable())return;
+  selected.delete(t.id);
+  const ok=await change(t,{status:keep?'open':'dismissed',plan:''},keep?'Kept in '+label(t.area)+'. Not added to Today.':'Dismissed. Not added to your jobs.');
+  if(ok&&!keep)offerUndo('Task dismissed.',()=>change(t,{status:t.status,plan:t.plan||''},'Restored to the inbox.'));
+}
+function taskRow(t,{candidate=false,historical=false,planning=false,scope='today',today=OW.dateKey()}={}){
+  const row=elm('div','row '+t.area+(t.status==='done'?' done':''));row.dataset.task=t.id;if(candidate||historical)row.classList.add('inbox-row');
   if(candidate){
     const b=elm('input','');b.type='checkbox';b.checked=selected.has(t.id);b.setAttribute('aria-label','Select '+t.title);
     b.addEventListener('change',()=>{if(b.checked)selected.add(t.id);else selected.delete(t.id);updateSubmission();});row.append(b);
@@ -554,7 +583,7 @@ function taskRow(t,{candidate=false,planning=false,scope='today',today=OW.dateKe
     b.setAttribute('aria-label',(t.plan===today?'Already on Today: ':'Select for Today: ')+t.title);
     row.classList.toggle('picked',pickedToday.has(t.id));
     b.addEventListener('change',()=>{if(b.checked)pickedToday.add(t.id);else pickedToday.delete(t.id);row.classList.toggle('picked',b.checked);updatePlanBar(scope);});row.append(b);
-  }else{
+  }else if(!historical){
     const b=btn('check',t.status==='done'?'✓':'',()=>toggle(t));b.setAttribute('aria-label',(t.status==='done'?'Reopen ':'Complete ')+t.title);row.append(b);
   }
   const body=elm('div','row-body'),meta=elm('div','row-meta');
@@ -566,15 +595,23 @@ function taskRow(t,{candidate=false,planning=false,scope='today',today=OW.dateKe
   else if(t.plan&&t.plan!==today&&!candidate)meta.append(elm('span','','Do '+detailDate.format(dateAt(t.plan))));
   if(planning&&t.plan===today)meta.append(elm('span','tag planned','On Today'));
   if(meta.childElementCount)body.append(meta);
-  if(candidate&&t.notes)body.append(elm('div','row-note',t.notes));row.append(body);
+  if(candidate||historical){
+    const source=sourceFrom(t.notes||''), context=source?t.notes.replace(source.raw,'').replace(/Source:\s*$/i,'').trim():t.notes;
+    if(context)body.append(elm('div','row-note',context));
+    if(source){const link=elm('a','task-source','View source');link.href=source.url;link.target='_blank';link.rel='noopener noreferrer';body.append(link);}
+    if(historical&&/^OW\d+$/.test(t.id))body.append(elm('small','record-ref','Original record '+t.id));
+    const actions=elm('div','inbox-decisions'),keep=btn('muted-button','Keep task',()=>resolveInbox(t,true)), dismiss=btn('quiet','Dismiss',()=>resolveInbox(t,false));
+    keep.setAttribute('aria-label','Keep task: '+t.title);dismiss.setAttribute('aria-label','Dismiss: '+t.title);
+    actions.append(keep,dismiss);
+    if(historical){const done=btn('quiet','Already done',()=>toggle(t));done.setAttribute('aria-label','Already done: '+t.title);actions.append(done);}
+    body.append(actions);
+  }
+  row.append(body);
   const end=elm('div','row-end');
   if(t.status!=='done'){
     end.append(urgencyTag(t));
-    if(candidate||planning&&t.status==='open'){
+    if(planning&&t.status==='open'){
       const done=btn('quiet finish','✓',()=>toggle(t));done.setAttribute('aria-label','Complete '+t.title);done.title='Complete';end.append(done);
-    }
-    if(candidate){
-      const dismiss=btn('quiet','×',()=>change(t,{status:'dismissed'},'Suggestion dismissed.'));dismiss.setAttribute('aria-label','Dismiss '+t.title);end.append(dismiss);
     }
   }
   if(end.childElementCount)row.append(end);return row;
@@ -621,12 +658,30 @@ function planBar(area){
   bar.append(label,button);return bar;
 }
 function suggestionReview(candidates,today){
-  const n=list('Review suggestions',candidates,{candidate:true,today,empty:'No suggestions to review.'});
+  const n=list('New suggestions',candidates,{candidate:true,today,empty:'No suggestions to review.'});
   if(candidates.length){
+    n.querySelector('.list-head').append(elm('p','subtle','Keep a job for later, dismiss it, or select jobs you want on Today.'));
     const footer=elm('div','review-foot'),text=elm('span','count','');text.id='selectionCount';
-    const submit=btn('primary','Submit selected',submitSuggestions);submit.id='submitSelected';footer.append(text,submit);n.append(footer);
+    const submit=btn('primary','Add selected to Today',submitSuggestions);submit.id='submitSelected';footer.append(text,submit);n.append(footer);
   }
   return n;
+}
+function inboxView(all,today){
+  const newJobs=all.filter(t=>t.status==='suggested').sort(OW.compare), older=all.filter(t=>t.status==='review').sort(OW.compare);
+  const root=elm('div','inbox-content');
+  root.append(header('','Task inbox'),suggestionReview(newJobs,today));
+  const matched=older.filter(t=>inboxCategory==='all'||t.area===inboxCategory);
+  const section=list('Older jobs to check',matched,{today,scope:'inbox',historical:true,empty:older.length?'None in this section.':'No older jobs to check.'});
+  const head=section.querySelector('.list-head');
+  if(older.length){
+    head.append(elm('p','subtle','From the old register. These aren’t on Today or your active lists unless you keep them.'));
+    const filter=elm('label','inbox-filter','Show '), select=elm('select','');
+    for(const id of ['all',...OW.AREAS]){const option=elm('option','',id==='all'?'All sections':label(id));option.value=id;select.append(option);}
+    select.value=inboxCategory;
+    select.addEventListener('change',()=>{inboxCategory=select.value;render();$('.inbox-filter select')?.focus();});
+    filter.append(select);head.append(filter);
+  }
+  root.append(section);return root;
 }
 function header(view,title,back='today',backText='← Today',button=null){
   const h=elm('section','subhead '+view),row=elm('div','section-head');
@@ -645,10 +700,13 @@ function render(){
   const add=btn('primary','＋ Add task',()=>openTask(null));
   const all=jobs();
   if(view==='today'){
-    const actions=elm('div','today-actions');actions.append(add);
-    root.append(dayTimeline(timelineOffset?nextDay(today):today,!!timelineOffset),actions,sections(),list('To do today',all.filter(t=>OW.isToday(t,today)).sort((a,b)=>OW.compareForPeriod(a,b,renderedFocus)),{today,calendar:eventsOnDay(today),empty:'Nothing planned today.'}),
-      suggestionReview(all.filter(t=>t.status==='suggested').sort(OW.compare),today));updateClock();updateSubmission();return;
+    const actions=elm('div','today-actions');
+    const incoming=all.filter(t=>t.status==='suggested').length, older=all.filter(t=>t.status==='review').length;
+    const inbox=btn('muted-button inbox-link',incoming?'Task inbox · '+incoming+' new':older?'Task inbox · '+older+' to check':'Task inbox',()=>go('inbox'));
+    actions.append(inbox,add);
+    root.append(dayTimeline(timelineOffset?nextDay(today):today,!!timelineOffset),actions,sections(),list('To do today',all.filter(t=>OW.isToday(t,today)).sort((a,b)=>OW.compareForPeriod(a,b,renderedFocus)),{today,calendar:eventsOnDay(today),empty:'Nothing planned today.'}));updateClock();return;
   }
+  if(view==='inbox'){root.append(inboxView(all,today));updateSubmission();return;}
   if(view==='calendar'){
     root.append(header('','Calendar'));
     const calendar=elm('section','list'),h=elm('div','list-head');
@@ -706,7 +764,7 @@ function render(){
     const d=elm('details','disclosure status-group'),key=view+'/'+(current?.id||'general')+'/'+state;d.open=expanded.has(key);
     d.addEventListener('toggle',()=>{if(d.isConnected){if(d.open)expanded.add(key);else expanded.delete(key);}});
     const content=elm('div','status-content');content.append(elm('p','subtle',help));
-    for(const t of items)content.append(taskRow(t,{today,scope:view}));
+    for(const t of items)content.append(taskRow(t,{today,scope:view,historical:state==='review'}));
     d.append(elm('summary','',label(state)+' · '+items.length),content);root.append(d);
   }
 }
@@ -823,7 +881,7 @@ window.addEventListener('storage',e=>{
       clearLive();config=other;status('Connection changed in another tab. Reconnect to continue.');render();return;
     }
   }
-  if(e.key?.startsWith(OUTBOX+config.sheet+'.')&&e.newValue)void refresh(false);
+  if(e.key?.startsWith(OUTBOX+config.sheet+'.'))void refresh(false);
 });
 setInterval(()=>{if(!document.hidden)resume();},20000);
 setInterval(updateDayView,5000);

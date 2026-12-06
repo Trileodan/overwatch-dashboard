@@ -1,7 +1,7 @@
 # overwatch-dashboard
 Organisation Planner
 
-# Overwatch dashboard v8
+# Overwatch dashboard v9
 
 - **Today:** a midnight-to-23:59 timeline with a live UK-time marker. Timed
   events are coloured markers; all-day events sit above the timeline. Hover,
@@ -21,10 +21,10 @@ Organisation Planner
 - **Sample events** are off by default. Turn them on in Settings if you want
   to try the timeline. After connecting a real calendar, change events in
   Google Calendar; the dashboard reads them and does not edit them.
-- **Review suggestions:** unchecked by default. Submit explicitly selected
+- **Task inbox:** near Add task on Today; review each suggestion with its context and source when available. Keep a job in its section without planning it, dismiss it with Undo, or submit explicitly selected
   suggestions to add them to Today. New tasks you enter and save yourself
   are deliberate additions. Tasks captured by chat should normally go to
-  Review unless you explicitly say to skip review.
+  the inbox unless you explicitly say to skip review. Older unverified imports are separate in the inbox and never count as active tasks.
 - **Archive:** the dashboard drops completed tasks from view after 30 calendar
   days. Underlying operation rows are retained privately in Google Sheets.
   There is no automatic permanent deletion or compaction in this version.

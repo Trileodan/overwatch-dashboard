@@ -39,3 +39,6 @@
 .undo-bar button{font:inherit;font-weight:750;color:#f2eaff;background:#ffffff17;border:1px solid #ffffff54;border-radius:7px;padding:5px 8px}.undo-bar #undoClose{min-width:34px}
 @media(max-width:380px){.project-grid{grid-template-columns:1fr}.row .check,.row .finish{width:35px;height:35px}}
 .undo-bar{pointer-events:none}.undo-bar button{pointer-events:auto}
+
+#reconnect{background:#4b3f79;white-space:nowrap}
+@media(max-width:480px){.top-in{padding-block:5px}.tools{min-width:0;justify-content:flex-end;gap:4px;flex-wrap:wrap}.brand{flex:none}.sync-state{overflow-wrap:anywhere}}

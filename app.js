@@ -2,7 +2,7 @@
 const $=(s,base=document)=>base.querySelector(s);
 let calendarCapturedAt='';
 const DEMO='ow.demo.v2', SAMPLES='ow.demo.events', CFG='ow.config.v1', MODE='ow.mode.v1';
-const OUTBOX='ow.pending.v1.';
+const OUTBOX='ow.pending.v1.', TAB_SESSION='ow.tab-session.v1', REQUEST_MS=12000;
 const SCOPE='https://www.googleapis.com/auth/spreadsheets', CAL=['https://www.googleapis.com/auth/calendar.calendarlist.readonly','https://www.googleapis.com/auth/calendar.events.readonly'];
 const FMT=(options)=>new Intl.DateTimeFormat('en-GB',{timeZone:OW.TZ,...options});
 const detailDate=FMT({day:'numeric',month:'short'}), clock=FMT({hour:'2-digit',minute:'2-digit'}), weekday=FMT({weekday:'short'}), longDate=FMT({weekday:'long',day:'numeric',month:'long'});
@@ -19,7 +19,9 @@ function projectList(area){return tasks.filter(t=>t.kind==='project'&&t.area===a
 function projectsFor(area){return projectList(area);}
 function projectFor(t){return t.project&&tasks.find(p=>p.id===t.project&&p.kind==='project'&&p.area===t.area);}
 function jobs(){return tasks.filter(t=>t.kind!=='project');}
-let config=get(CFG,{}), mode=get(MODE,'demo')==='live'?'live':'demo', tasks=[], events=[], calendars=[], token='', deadline=0, calendarAllowed=false, loading=false, saving=false, stale=false, seenAt=null, generation=0, selectionVersion=0, pendingRefresh=false, editBase=null, gis=null;
+let config=get(CFG,{}), mode=get(MODE,'demo')==='live'?'live':'demo', tasks=[], events=[], calendars=[], token='', deadline=0, calendarAllowed=false, loading=false, syncing=false, stale=false, seenAt=null, generation=0, selectionVersion=0, pendingRefresh=false, editBase=null, gis=null;
+const requests=new Map();
+let savedMessage='', lastSavedMs=0;
 let banner='', level='', timelineOffset=0, lastRows=null, editTimer=null;
 let week=OW.schedule([]), renderedFocus='';
 function applySetupLink(){
@@ -69,8 +71,24 @@ function demoEvents(){
   ];
 }
 function isLive(){return mode==='live'&&token&&Date.now()<deadline;}
+function clearTabSession(){try{sessionStorage.removeItem(TAB_SESSION);}catch{}}
+function retainTabSession(){
+  try{sessionStorage.setItem(TAB_SESSION,JSON.stringify({client:config.client,sheet:config.sheet,useCalendar:!!config.useCalendar,token,deadline,calendarAllowed}));}catch{}
+}
+function restoreTabSession(){
+  try{
+    const stored=JSON.parse(sessionStorage.getItem(TAB_SESSION));
+    if(stored?.token&&stored.client===config.client&&stored.sheet===config.sheet&&stored.useCalendar===!!config.useCalendar&&Number.isFinite(stored.deadline)&&Date.now()<stored.deadline){
+      ({token,deadline,calendarAllowed}=stored);return true;
+    }
+  }catch{}
+  clearTabSession();return false;
+}
+function cancelRequests(overdueOnly=false){
+  for(const [controller,started] of requests)if(!overdueOnly||Date.now()-started>=REQUEST_MS)controller.abort();
+}
 function clearLive(){
-  clearUndo();generation++; selectionVersion++; pendingRefresh=false; selected.clear(); pickedToday.clear(); lastRows=null;week=OW.schedule([]);token=''; deadline=0;calendarAllowed=false;calendars=[];tasks=[];events=[];calendarCapturedAt='';seenAt=null;stale=false;loading=false;
+  cancelRequests();clearTabSession();savedMessage='';syncing=false;clearUndo();generation++; selectionVersion++; pendingRefresh=false; selected.clear(); pickedToday.clear(); lastRows=null;week=OW.schedule([]);token=''; deadline=0;calendarAllowed=false;calendars=[];tasks=[];events=[];calendarCapturedAt='';seenAt=null;stale=false;loading=false;
 }
 function showDemo(){
   clearLive(); mode='demo';put(MODE,mode);
@@ -78,9 +96,16 @@ function showDemo(){
   status('');render();
 }
 async function googleRequest(url,options={}){
-  const r=await fetch(url,{...options,cache:'no-store',credentials:'omit',signal:AbortSignal.timeout(12000),headers:{Authorization:'Bearer '+token,...options.headers}});
-  if(!r.ok){const e=new Error(r.status===401?'Google sign-in expired. Reconnect in Settings.':r.status===403?'Google denied access. Check the selected account, API setup, and permissions.':r.status===404?'Google could not find the selected file or calendar.':r.status===429?'Google is rate limiting requests. Try again shortly.':'Google request failed ('+r.status+').');e.status=r.status;throw e;}
-  return r.json();
+  const controller=new AbortController(), timer=setTimeout(()=>controller.abort(),REQUEST_MS);
+  requests.set(controller,Date.now());
+  try{
+    const r=await fetch(url,{...options,cache:'no-store',credentials:'omit',signal:controller.signal,headers:{...options.headers,Authorization:'Bearer '+token}});
+    if(!r.ok){const e=new Error(r.status===401?'Google connection expired.':r.status===403?'Google denied access. Check the selected account and permissions.':r.status===404?'Google could not find the selected file or calendar.':r.status===429?'Google is rate limiting requests.':'Google request failed ('+r.status+').');e.status=r.status;throw e;}
+    return await r.json();
+  }catch(e){
+    if(controller.signal.aborted)throw new Error('Google didn’t respond in time.');
+    throw e;
+  }finally{clearTimeout(timer);requests.delete(controller);}
 }
 function rangeUrl(){return 'https://sheets.googleapis.com/v4/spreadsheets/'+encodeURIComponent(config.sheet)+'/values/'+encodeURIComponent('TaskLog!A:D');}
 async function pages(url,query,field){
@@ -105,7 +130,8 @@ async function pullEvents(selected){
   return [...unique.values()].sort((a,b)=>a.start.slice(0,10).localeCompare(b.start.slice(0,10))||(+new Date(a.start))-(+new Date(b.start)));
 }
 function sessionExpired(){
-  clearLive();status('Live mode is locked. Reconnect to Google in Settings.','error');render();
+  token='';deadline=0;calendarAllowed=false;clearTabSession();stale=true;
+  status(seenAt?'Google disconnected. Keep working here; changes will sync after you reconnect.':'Reconnect to Google to load your dashboard.','error');render();
 }
 const CALENDAR_SNAPSHOT='overwatch-calendar-snapshot-v1';
 function calendarSnapshot(rows){
@@ -144,8 +170,8 @@ function displayRows(rows,mergePending=true){
 }
 function syncLabel(){
   const el=$('#syncState'), pending=mode==='live'&&pendingRows().length;
-  const next=pending?(saving?'Saving…':!isLive()?'Not synced · reconnect':'Not synced · retrying'):
-    mode==='live'&&isLive()&&seenAt&&!stale?(saving?'Saving…':'Synced'):'';
+  const next=pending?(!isLive()?'Not synced · reconnect':syncing?'Syncing…':'Not synced · retrying'):
+    mode==='live'&&isLive()&&seenAt&&!stale?'Synced':'';
   if(el.textContent!==next)el.textContent=next;
 }
 async function flush(rows,rev){
@@ -164,25 +190,31 @@ async function flush(rows,rev){
 }
 async function refresh(withCalendars=true){
   if(mode!=='live')return;
-  if(loading||saving){pendingRefresh=true;return;}
   if(!isLive()){if(token)sessionExpired();return;}
+  if(loading){pendingRefresh=true;return;}
   const rev=generation, selection=selectionVersion;loading=true;
-  const before=JSON.stringify([tasks,events,calendarCapturedAt,week]), pendingBefore=pendingRows().length, previouslySeen=!!seenAt;
+  const before=JSON.stringify([tasks,events,calendarCapturedAt,week]), previouslySeen=!!seenAt;
   try{
     const body=await googleRequest(rangeUrl()+'?valueRenderOption=UNFORMATTED_VALUE');
-    if(rev!==generation)return;
+    if(rev!==generation||!isLive())return;
     const rows=Array.isArray(body.values)?body.values:[];
-    displayRows(rows); lastRows=rows;seenAt=new Date();stale=false;
-    if(pendingBefore)await flush(rows,rev);
-    if(rev!==generation)return;
-    displayRows(rows);
+    if(OW.HEADER.some((key,i)=>rows[0]?.[i]!==key))throw new Error('Check the TaskLog headers in the connected Sheet.');
+    displayRows(rows);lastRows=rows;seenAt=new Date();stale=false;
+    const pending=pendingRows().length;
     if(!config.useCalendar||!calendarAllowed){const snap=calendarSnapshot(rows);events=snap.events;calendarCapturedAt=snap.stamp;}
-    if(level==='error'||pendingBefore)status(pendingBefore?'Changes synced.':'');
-    if(!previouslySeen||before!==JSON.stringify([tasks,events,calendarCapturedAt,week])||$('#mode').textContent==='Connecting')render();else syncLabel();
+    if(!previouslySeen||before!==JSON.stringify([tasks,events,calendarCapturedAt,week])||$('#mode').textContent!=='Live')render();
+    if(pending){
+      syncing=true;syncLabel();
+      await flush(rows,rev);
+      if(rev!==generation||!isLive())return;
+      displayRows(rows);
+      if(!pendingRows().length){status(savedMessage||'Changes synced.');savedMessage='';}
+    }else if(level==='error'||banner==='Connecting…'){status('');}
+    syncing=false;syncLabel();
     if(withCalendars&&config.useCalendar&&calendarAllowed){
       try{
         const incoming=await pullEvents(config.calendars||{});
-        if(rev!==generation||selection!==selectionVersion)return;
+        if(rev!==generation||selection!==selectionVersion||!isLive())return;
         if(JSON.stringify(events)!==JSON.stringify(incoming)){events=incoming;calendarCapturedAt='';render();}
       }catch(e){
         if(rev!==generation)return;
@@ -193,36 +225,25 @@ async function refresh(withCalendars=true){
   }catch(e){
     if(rev!==generation)return;
     if(e.status===401){sessionExpired();return;}
-    stale=true;status(pendingRows().length?'Changes are on this device. Sync will retry.':'Couldn’t refresh tasks. '+e.message,'error');render();
-  }finally{if(rev===generation){loading=false;if(pendingRefresh){pendingRefresh=false;void refresh();}}}
+    stale=true;status(pendingRows().length?'Changes are saved on this device. Sync will retry.':'Couldn’t refresh tasks. '+e.message,'error');render();
+  }finally{
+    if(rev===generation){loading=false;syncing=false;syncLabel();if(pendingRefresh){pendingRefresh=false;void refresh();}}
+  }
 }
-function writable(){if(mode==='demo'||(isLive()&&seenAt))return true;openSetup();return false;}
-async function save(changes,setError=msg=>status(msg,'error'),message='Saved.'){
-  if(saving||!changes.length)return false;
-  const now=new Date().toISOString(), rows=changes.map(({id,patch})=>[crypto.randomUUID(),id,now,JSON.stringify(patch)]);
+function writable(){if(mode==='demo'||(seenAt&&lastRows))return true;openSetup();return false;}
+function save(changes,setError=msg=>status(msg,'error'),message='Saved.'){
+  if(!changes.length)return false;
+  lastSavedMs=Math.max(Date.now(),lastSavedMs+1);
+  const now=new Date(lastSavedMs).toISOString(), rows=changes.map(({id,patch})=>[crypto.randomUUID(),id,now,JSON.stringify(patch)]);
   if(mode==='demo'){
     const data=get(DEMO,demoData());data.push(...rows);put(DEMO,data);displayRows(data,false);status(message+' In this browser only.');render();return true;
   }
   if(!seenAt||!lastRows){setError('Reconnect to Google before editing.');return false;}
-  const key=OUTBOX+config.sheet+'.'+rows[0][0], rev=generation;
-  try{put(key,rows);}catch{setError('This browser could not keep your change. Leave this window open and try again.');return false;}
-  displayRows(lastRows);saving=true;render();
-  for(const f of [form,projectForm,blockForm])$('button[type=submit]',f).disabled=true;
-  try{
-    if(loading||!isLive()||stale){pendingRefresh=true;status('Change queued on this device.','error');return true;}
-    await flush(lastRows,rev);
-    if(rev===generation){displayRows(lastRows);status(message);}
-  }catch(e){
-    if(rev===generation){
-      stale=true;
-      if(e.status===401)sessionExpired();
-      status('Change kept on this device. '+(e.status===401?'Reconnect to sync.':'Sync will retry.'),'error');
-    }
-  }finally{
-    saving=false;for(const f of [form,projectForm,blockForm])$('button[type=submit]',f).disabled=false;render();
-    if(pendingRefresh&&!loading){pendingRefresh=false;void refresh();}
-  }
-  return true;
+  const key=OUTBOX+config.sheet+'.'+rows[0][0];
+  try{put(key,rows);}catch{setError('This browser couldn’t save the change. Please try again.');return false;}
+  displayRows(lastRows);savedMessage=message;
+  status(isLive()?'Saved on this device. Syncing…':'Saved on this device. Reconnect to sync.');
+  render();return true;
 }
 function optionsFor(area,chosen=''){
   const sel=form.elements.project;sel.replaceChildren();
@@ -253,7 +274,7 @@ function openTask(task=null){
   optionsFor(info.area,info.project);if(task)editBase={...task,urgency:info.urgency};editor.showModal();form.elements.title.focus();
 }
 async function saveTask(close=false){
-  if(!editor.open||saving)return false;
+  if(!editor.open)return false;
   const desired=Object.fromEntries(new FormData(form));desired.urgency=Number(desired.urgency);
   desired.plan=desired.addToday?OW.dateKey():(desired.plan||'');
   if(!desired.title.trim()){$('#formError').textContent='Give the task a name.';return false;}
@@ -272,7 +293,7 @@ form.addEventListener('submit',e=>{e.preventDefault();clearTimeout(editTimer);vo
 function queueTaskEdit(){
   if(!editBase)return;
   clearTimeout(editTimer);
-  editTimer=setTimeout(()=>{if(saving)queueTaskEdit();else void saveTask();},550);
+  editTimer=setTimeout(()=>{void saveTask();},550);
 }
 form.addEventListener('input',queueTaskEdit);
 form.addEventListener('change',queueTaskEdit);
@@ -296,14 +317,14 @@ projectForm.addEventListener('submit',async e=>{
   }
 });
 $('#deleteProject').addEventListener('click',()=>{
-  if(saving||!projectEditId)return;
+  if(!projectEditId)return;
   const n=jobs().filter(t=>t.project===projectEditId&&t.area===projectArea&&!['done','dismissed'].includes(t.status)).length;
   $('#projectDeleteText').textContent=(n?(n===1?'1 unfinished task stays ':n+' unfinished tasks stay ')+'in '+label(projectArea)+'. ':'')+'Completed tasks stay in Archive. You can restore the project there.';
   $('#projectDeleteConfirm').hidden=false;$('#cancelProjectDelete').focus();
 });
 $('#cancelProjectDelete').addEventListener('click',()=>{$('#projectDeleteConfirm').hidden=true;$('#deleteProject').focus();});
 $('#confirmProjectDelete').addEventListener('click',async()=>{
-  const project=projectsFor(projectArea).find(p=>p.id===projectEditId);if(!project||saving)return;
+  const project=projectsFor(projectArea).find(p=>p.id===projectEditId);if(!project)return;
   if(await save([{id:project.id,patch:{status:'dismissed'}}],msg=>$('#projectError').textContent=msg,'Project removed.')){
     projectEditor.close();go(project.area);
     if(mode==='live')void refresh(false);
@@ -313,9 +334,9 @@ function clearUndo(){
   clearTimeout(undoTimer);const box=$('#undoBar');box.hidden=true;$('#undoAction').onclick=null;
 }
 function offerUndo(text,action){
-  clearUndo();if(mode==='live'&&!isLive())return;
+  clearUndo();
   const box=$('#undoBar');$('#undoText').textContent=text;box.hidden=false;
-  $('#undoAction').onclick=async()=>{if(saving)return;const ok=await action();if(ok)clearUndo();};
+  $('#undoAction').onclick=async()=>{const ok=await action();if(ok)clearUndo();};
   undoTimer=setTimeout(clearUndo,12000);
 }
 $('#undoClose').addEventListener('click',clearUndo);
@@ -388,7 +409,7 @@ for(const index of [1,2,3,4,5,6,0]){
 }
 blockForm.elements.weekday.addEventListener('change',()=>{const day=Number(blockForm.elements.weekday.value);$('#blockError').textContent='';editBlockDay(day);});
 blockForm.addEventListener('submit',async e=>{
-  e.preventDefault();if(saving)return;
+  e.preventDefault();
   const changes=[];
   for(const [day,draft] of draftDays){
     const blocks=OW.cleanBlocks(draft.map(b=>({area:b.area,start:minuteValue(b.start),end:b.end==='00:00'?1440:minuteValue(b.end)})));
@@ -525,16 +546,16 @@ function urgencyTag(item,compact=false){
 function taskRow(t,{candidate=false,planning=false,scope='today',today=OW.dateKey()}={}){
   const row=elm('div','row '+t.area+(t.status==='done'?' done':''));row.dataset.task=t.id;
   if(candidate){
-    const b=elm('input','');b.type='checkbox';b.checked=selected.has(t.id);b.setAttribute('aria-label','Select '+t.title);b.disabled=saving;
+    const b=elm('input','');b.type='checkbox';b.checked=selected.has(t.id);b.setAttribute('aria-label','Select '+t.title);
     b.addEventListener('change',()=>{if(b.checked)selected.add(t.id);else selected.delete(t.id);updateSubmission();});row.append(b);
   }else if(planning&&t.status==='open'){
     const b=elm('input',''); b.type='checkbox'; b.checked=t.plan===today||pickedToday.has(t.id);
-    b.disabled=saving||t.plan===today;
+    b.disabled=t.plan===today;
     b.setAttribute('aria-label',(t.plan===today?'Already on Today: ':'Select for Today: ')+t.title);
     row.classList.toggle('picked',pickedToday.has(t.id));
     b.addEventListener('change',()=>{if(b.checked)pickedToday.add(t.id);else pickedToday.delete(t.id);row.classList.toggle('picked',b.checked);updatePlanBar(scope);});row.append(b);
   }else{
-    const b=btn('check',t.status==='done'?'✓':'',()=>toggle(t));b.setAttribute('aria-label',(t.status==='done'?'Reopen ':'Complete ')+t.title);b.disabled=saving;row.append(b);
+    const b=btn('check',t.status==='done'?'✓':'',()=>toggle(t));b.setAttribute('aria-label',(t.status==='done'?'Reopen ':'Complete ')+t.title);row.append(b);
   }
   const body=elm('div','row-body'),meta=elm('div','row-meta');
   body.append(btn('row-title',t.title,()=>openTask(t)));
@@ -550,10 +571,10 @@ function taskRow(t,{candidate=false,planning=false,scope='today',today=OW.dateKe
   if(t.status!=='done'){
     end.append(urgencyTag(t));
     if(candidate||planning&&t.status==='open'){
-      const done=btn('quiet finish','✓',()=>toggle(t));done.setAttribute('aria-label','Complete '+t.title);done.title='Complete';done.disabled=saving;end.append(done);
+      const done=btn('quiet finish','✓',()=>toggle(t));done.setAttribute('aria-label','Complete '+t.title);done.title='Complete';end.append(done);
     }
     if(candidate){
-      const dismiss=btn('quiet','×',()=>change(t,{status:'dismissed'},'Suggestion dismissed.'));dismiss.setAttribute('aria-label','Dismiss '+t.title);dismiss.disabled=saving;end.append(dismiss);
+      const dismiss=btn('quiet','×',()=>change(t,{status:'dismissed'},'Suggestion dismissed.'));dismiss.setAttribute('aria-label','Dismiss '+t.title);end.append(dismiss);
     }
   }
   if(end.childElementCount)row.append(end);return row;
@@ -576,7 +597,7 @@ function updateSubmission(){
   const b=$('#submitSelected'), count=$('#selectionCount');
   if(!b||!count)return;
   const n=jobs().filter(t=>t.status==='suggested'&&selected.has(t.id)).length;
-  b.disabled=!n||saving;count.textContent=n+' selected';
+  b.disabled=!n;count.textContent=n+' selected';
 }
 function pendingPlans(area,today=OW.dateKey()){
   return jobs().filter(t=>t.area===area&&t.status==='open'&&t.plan!==today&&pickedToday.has(t.id));
@@ -584,7 +605,7 @@ function pendingPlans(area,today=OW.dateKey()){
 function updatePlanBar(area){
   const button=$('#submitPlan'), count=$('#planCount');if(!button||!count)return;
   const n=pendingPlans(area).length;
-  button.disabled=!n||saving;count.textContent=n?n+' selected':'Select jobs for Today';
+  button.disabled=!n;count.textContent=n?n+' selected':'Select jobs for Today';
 }
 async function submitPlan(area){
   if(!writable())return;const today=OW.dateKey(), batch=pendingPlans(area,today);
@@ -613,12 +634,15 @@ function header(view,title,back='today',backText='← Today',button=null){
 }
 function render(){
   const {view,id}=route(),today=OW.dateKey(),root=$('#views');renderedDay=today;renderedFocus=OW.activeArea(week[OW.dayIndex(today)],new Date());root.replaceChildren();
-  $('#mode').textContent=mode==='demo'?'Demo':isLive()?(seenAt&&!stale?'Live':'Connecting'):'Locked';
+  const isConnected=!!isLive();
+  $('#mode').textContent=mode==='demo'?'Demo':isConnected?(seenAt?(stale?'Sync paused':'Live'):'Connecting'):seenAt?'Sync paused':'Locked';
   syncLabel();$('#refresh').hidden=mode==='demo';$('#archive').hidden=view==='archive';$('#calendar').hidden=view==='calendar';
-  if(mode==='live'&&(!isLive()||!seenAt)){
-    root.append(header('','Overwatch'),list(isLive()?'Waiting for sync':'Private dashboard',[],{empty:isLive()?'Check your TaskLog or refresh.':'Sign in to view your list.',button:btn('primary',config.client&&config.sheet?'Connect to Google':'Settings',()=>{openSetup();if(config.client&&config.sheet)setupForm.requestSubmit();})}));return;
+  $('#reconnect').hidden=mode!=='live'||isConnected||!seenAt;
+  $('#mode').hidden=!$('#reconnect').hidden;
+  if(mode==='live'&&!seenAt){
+    root.append(header('','Overwatch'),list(isLive()?'Waiting for sync':'Private dashboard',[],{empty:isLive()?'Check your TaskLog or refresh.':'Sign in to view your list.',button:btn('primary',config.client&&config.sheet?'Connect to Google':'Settings',connectSaved)}));return;
   }
-  const add=btn('primary','＋ Add task',()=>openTask(null));add.disabled=saving;
+  const add=btn('primary','＋ Add task',()=>openTask(null));
   const all=jobs();
   if(view==='today'){
     const actions=elm('div','today-actions');actions.append(add);
@@ -649,7 +673,7 @@ function render(){
       const n=elm('section','list removed-projects'), title=elm('div','list-head');title.append(elm('h2','','Removed projects'));n.append(title);
       for(const p of removed){
         const row=elm('div','row '+p.area),body=elm('div','row-body'),restore=btn('quiet restore-project','Restore',()=>change(p,{status:'open'},'Project restored.'));
-        body.append(elm('strong','',p.title),elm('div','row-meta',label(p.area)));restore.disabled=saving;restore.setAttribute('aria-label','Restore '+p.title);row.append(body,restore);n.append(row);
+        body.append(elm('strong','',p.title),elm('div','row-meta',label(p.area)));restore.setAttribute('aria-label','Restore '+p.title);row.append(body,restore);n.append(row);
       }
       root.append(n);
     }
@@ -659,7 +683,7 @@ function render(){
   root.append(header(view,name,current?view:'today',current?'← '+label(view):'← Today',add));
   if(current){
     const manage=elm('div','project-manage'), edit=btn('muted-button','Edit project',()=>openProject(view,current));
-    edit.disabled=saving;manage.append(urgencyTag(current),edit);root.append(manage);
+    manage.append(urgencyTag(current),edit);root.append(manage);
   }else{
     const heading=elm('div','section-head');heading.append(elm('h2','','Projects'),btn('muted-button','＋ New project',()=>openProject(view)));root.append(heading);
     const grid=elm('div','project-grid');
@@ -705,11 +729,15 @@ function openSetup(){
   setupForm.elements.useCalendar.checked=!!config.useCalendar;$('#setupError').textContent='';
   $('#logout').hidden=mode!=='live';picker();if(!setup.open)setup.showModal();
 }
+function connectSaved(){openSetup();if(config.client&&config.sheet)setupForm.requestSubmit();}
+$('#reconnect').addEventListener('click',connectSaved);
 function loadGis(){
   if(window.google?.accounts?.oauth2)return Promise.resolve();
   if(!gis)gis=new Promise((ok,no)=>{
     const script=document.createElement('script');script.src='https://accounts.google.com/gsi/client';script.async=true;
-    script.onload=ok;script.onerror=()=>{gis=null;script.remove();no(new Error('Google sign-in could not load.'));};document.head.append(script);
+    const fail=()=>{clearTimeout(timer);gis=null;script.remove();no(new Error('Google sign-in could not load. Try again.'));};
+    const timer=setTimeout(fail,10000);
+    script.onload=()=>{clearTimeout(timer);ok();};script.onerror=fail;document.head.append(script);
   });
   return gis;
 }
@@ -719,18 +747,25 @@ setupForm.addEventListener('submit',async e=>{
   if(!/^[\w-]+\.apps\.googleusercontent\.com$/.test(client)||!/^[-\w]{15,150}$/.test(sheet)){er.textContent='Enter a valid OAuth web client ID and Google Sheets ID or URL.';return;}
   if(location.protocol!=='https:'&&location.hostname!=='localhost'&&location.hostname!=='127.0.0.1'){er.textContent='Google sign-in requires GitHub Pages (HTTPS) or localhost.';return;}
   const useCalendar=!!next.useCalendar, button=$('button[type=submit]',setupForm);
+  const same=mode==='live'&&config.client===client&&config.sheet===sheet, revAtStart=generation;
+  if(button.disabled)return;
+  let active=true, promptTimer;
+  const finish=()=>{if(!active)return false;active=false;clearTimeout(promptTimer);button.disabled=false;return revAtStart===generation;};
   button.disabled=true;
   try{
     await loadGis();
     const oauth=google.accounts.oauth2.initTokenClient({client_id:client,scope:[SCOPE,...(useCalendar?CAL:[])].join(' '),include_granted_scopes:false,
       callback:async result=>{
-        button.disabled=false;
+        if(!finish())return;
         if(result.error){er.textContent='Google did not grant access. Check the OAuth origin and test-user settings.';return;}
         if(!google.accounts.oauth2.hasGrantedAllScopes(result,SCOPE)){er.textContent='Sheets permission is needed for live tasks.';return;}
         const previous=config.client===client&&config.sheet===sheet?config.calendars:{};
-        clearLive();mode='live';put(MODE,mode);token=result.access_token;deadline=Date.now()+Math.max(0,Number(result.expires_in||3600)-20)*1000;
+        if(!same)clearLive();
+        else {cancelRequests();generation++;loading=false;syncing=false;pendingRefresh=false;}
+        mode='live';put(MODE,mode);token=result.access_token;
+        deadline=Date.now()+Math.max(0,Math.min(3600,Number(result.expires_in)||0)-20)*1000;
         calendarAllowed=useCalendar&&google.accounts.oauth2.hasGrantedAllScopes(result,...CAL);
-        config={client,sheet,useCalendar,calendars:previous||{}};put(CFG,config);
+        config={client,sheet,useCalendar,calendars:previous||{}};put(CFG,config);retainTabSession();
         $('#logout').hidden=false;status('Connecting…');render();const rev=generation;
         if(calendarAllowed){
           try{
@@ -739,13 +774,15 @@ setupForm.addEventListener('submit',async e=>{
           }catch(err){if(rev===generation)er.textContent='Calendar list unavailable: '+err.message;}
         }else if(useCalendar)er.textContent='Calendar permission wasn’t granted. Task sync can still work.';
         if(rev!==generation)return;await refresh();
-        if(rev===generation&&seenAt&&!er.textContent&&(!useCalendar||Object.keys(config.calendars||{}).length))setup.close();
-        else if(rev===generation&&!seenAt&&!er.textContent)er.textContent=banner;
+        if(rev===generation&&isLive()&&seenAt&&!stale&&!er.textContent&&(!useCalendar||Object.keys(config.calendars||{}).length))setup.close();
+        else if(rev===generation&&!er.textContent&&(!isLive()||!seenAt||stale))er.textContent=banner;
       },
-      error_callback:()=>{button.disabled=false;er.textContent='The Google sign-in window did not finish. Allow pop-ups and try again.';}
+      error_callback:()=>{if(!finish())return;er.textContent='The Google sign-in window did not finish. Allow pop-ups and try again.';}
     });
-    oauth.requestAccessToken({prompt:'select_account'});
-  }catch(err){button.disabled=false;er.textContent=err.message;}
+    if(revAtStart!==generation){finish();return;}
+    promptTimer=setTimeout(()=>{if(finish())er.textContent='Google sign-in timed out. Try again.';},120000);
+    oauth.requestAccessToken({prompt:same?'':'select_account'});
+  }catch(err){if(finish())er.textContent=err.message;}
 });
 $('#brand').addEventListener('click',()=>{timelineOffset=0;go('today');});
 $('#archive').addEventListener('click',()=>go('archive'));
@@ -756,11 +793,11 @@ setupForm.elements.showDemoEvents.addEventListener('change',()=>{
   put(SAMPLES,setupForm.elements.showDemoEvents.checked);
   events=get(SAMPLES,false)?demoEvents():[];render();
 });
-$('#refresh').addEventListener('click',()=>isLive()?refresh():openSetup());
-$('#demo').addEventListener('click',()=>{if(saving)return;setup.close();showDemo();});
-$('#logout').addEventListener('click',()=>{if(saving)return;clearLive();form.reset();config={};localStorage.removeItem(CFG);setup.close();status('Disconnected. Reopen your private setup link to sync again.');render();});
+$('#refresh').addEventListener('click',()=>isLive()?resume():connectSaved());
+$('#demo').addEventListener('click',()=>{setup.close();showDemo();});
+$('#logout').addEventListener('click',()=>{clearLive();form.reset();config={};localStorage.removeItem(CFG);setup.close();status('Disconnected. Reopen your private setup link to sync again.');render();});
 function closeDialog(d){
-  if(saving)return;
+  
   if(d===editor&&editBase){
     clearTimeout(editTimer);
     if(!form.elements.title.value.trim())form.elements.title.value=editBase.title;
@@ -770,9 +807,25 @@ function closeDialog(d){
 for(const d of [editor,setup,projectEditor,blocksDialog])for(const b of d.querySelectorAll('.close'))b.addEventListener('click',()=>closeDialog(d));
 for(const d of [editor,projectEditor,blocksDialog])d.addEventListener('cancel',e=>{e.preventDefault();closeDialog(d);});
 window.addEventListener('hashchange',render);
-document.addEventListener('visibilitychange',()=>{if(!document.hidden){updateDayView();if(mode==='live')void refresh();}});
-window.addEventListener('online',()=>{if(mode==='live')void refresh();});
-window.addEventListener('storage',e=>{if(mode==='live'&&e.key?.startsWith(OUTBOX+config.sheet+'.'))void refresh(false);});
-setInterval(()=>{if(mode==='live'&&token&&!isLive()&&!saving)sessionExpired();else if(!document.hidden&&mode==='live')void refresh();},20000);
+function resume(){
+  updateDayView();if(mode!=='live')return;
+  cancelRequests(true);void refresh();
+}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)resume();});
+window.addEventListener('pageshow',e=>{if(e.persisted)resume();});
+window.addEventListener('focus',resume);
+window.addEventListener('online',resume);
+window.addEventListener('storage',e=>{
+  if(mode!=='live')return;
+  if(e.key===CFG){
+    const other=get(CFG,{});
+    if(other.sheet!==config.sheet||other.client!==config.client){
+      clearLive();config=other;status('Connection changed in another tab. Reconnect to continue.');render();return;
+    }
+  }
+  if(e.key?.startsWith(OUTBOX+config.sheet+'.')&&e.newValue)void refresh(false);
+});
+setInterval(()=>{if(!document.hidden)resume();},20000);
 setInterval(updateDayView,5000);
-if(mode==='demo')showDemo();else{render();if(config.client)void loadGis().catch(()=>{});}
+if(mode==='demo')showDemo();
+else{const restored=restoreTabSession();render();if(restored)void refresh();if(config.client)void loadGis().catch(()=>{});}

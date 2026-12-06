@@ -1,7 +1,7 @@
 # overwatch-dashboard
 Organisation Planner
 
-# Overwatch dashboard v7
+# Overwatch dashboard v8
 
 - **Today:** a midnight-to-23:59 timeline with a live UK-time marker. Timed
   events are coloured markers; all-day events sit above the timeline. Hover,
@@ -115,9 +115,13 @@ Google scopes: `https://www.googleapis.com/auth/spreadsheets`,
 `https://www.googleapis.com/auth/calendar.calendarlist.readonly` and
 `https://www.googleapis.com/auth/calendar.events.readonly`. The Sheets grant
 is broader than one file, but the app only reads/writes the configured sheet.
-Calendar access is read-only. The browser saves connection identifiers but
-does not persist the Google token or synced task list. Reload or token expiry requires
-sign-in again. Google Account's third-party connections can revoke the grant.
+Calendar access is read-only. Refreshing an already connected tab restores its
+short-lived Google session until expiry (at most about an hour). No refresh
+token or full synced task list is stored. Once Google expires the connection,
+the open dashboard keeps working from its last loaded copy; edits stay in this
+browser's outbox until you reconnect. On a fresh tab without a valid session,
+connect to load private tasks. Disconnect clears the tab session; Google
+Account's third-party connections can revoke the grant. Use a trusted device.
 
 [Google Identity client setup](https://developers.google.com/identity/oauth2/web/guides/get-google-api-clientid) ·
 [Google Drive app for ChatGPT](https://help.openai.com/en/articles/10929079-google-drive-app-and-setup-in-chatgpt)

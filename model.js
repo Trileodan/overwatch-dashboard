@@ -2,6 +2,7 @@
 const OW = (() => {
   const HEADER=['operation_id','task_id','recorded_at','patch_json'];
   const AREAS=['work','home','personal'], STATUSES=['open','waiting','delegated','review','suggested','done','dismissed'], PRIORITIES=['normal','top'];
+  const REOPEN=['open','waiting','delegated','review','suggested'];
   const TZ='Europe/London', has=(o,k)=>Object.prototype.hasOwnProperty.call(o,k);
   const keyRE=/^[A-Za-z0-9_-]{1,100}$/;
   function dateKey(d=new Date()) {
@@ -24,6 +25,7 @@ const OW = (() => {
     if (input.project===''||keyRE.test(input.project||'')&&typeof input.project==='string') out.project=input.project;
     if (validDate(input.plan)||input.plan==='') out.plan=input.plan;
     if (typeof input.notes==='string') out.notes=input.notes.trim().slice(0,1400);
+    if (REOPEN.includes(input.doneFrom)||input.doneFrom==='') out.doneFrom=input.doneFrom;
     if (validDate(input.doneOn)||input.doneOn==='') out.doneOn=input.doneOn;
     return out;
   }
@@ -38,7 +40,7 @@ const OW = (() => {
       if (!previous && (!patch.title || !patch.area)) continue;
       const task={kind:'task',status:'open',priority:'normal',plan:'',project:'',due:'',notes:'',doneOn:'',...previous,...patch,id,updated:at||''};
       if (previous&&patch.kind&&previous.kind!==patch.kind) continue;
-      if (patch.status && patch.status!=='done') task.doneOn='';
+      if (patch.status && patch.status!=='done') {task.doneOn='';task.doneFrom='';}
       if (patch.status==='done'&&!has(patch,'doneOn')) {
         const d=new Date(at); task.doneOn=Number.isFinite(+d)?dateKey(d):'';
       }

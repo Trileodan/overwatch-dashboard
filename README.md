@@ -1,7 +1,7 @@
 # overwatch-dashboard
 Organisation Planner
 
-# Overwatch dashboard v6
+# Overwatch dashboard v7
 
 - **Today:** a midnight-to-23:59 timeline with a live UK-time marker. Timed
   events are coloured markers; all-day events sit above the timeline. Hover,
@@ -29,6 +29,21 @@ Organisation Planner
   days. Underlying operation rows are retained privately in Google Sheets.
   There is no automatic permanent deletion or compaction in this version.
 - **Calendar:** upcoming events from the last saved snapshot, in a separate utility view.
+
+## Projects and completing tasks
+
+Open a project and choose **Edit project** to set urgency (1–5). Project lists
+sort by urgency, without changing urgency for the project's jobs. **Delete
+project** removes the project from its section without deleting its jobs or
+their history. Unfinished jobs remain in the section, and the project can be
+restored from Archive.
+
+Use the completion button on a task row to mark it done. **Undo** is available
+immediately; Archive can reopen a completed task to its previous status. Tasks
+that aren't in the To do list are grouped as **Blocked** (waiting on something),
+**Delegated** (someone else owns the next step), or **Needs a check** (confirm
+whether the task still belongs on the list). Suggestions retain their separate
+selection and submission workflow.
 
 ## Weekly time blocks
 

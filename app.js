@@ -12,12 +12,12 @@ function elm(tag,cls,txt){const e=document.createElement(tag);if(cls)e.className
 function btn(cls,txt,action){const b=elm('button',cls,txt);b.type='button';b.addEventListener('click',action);return b;}
 function dateAt(d){return new Date(d+'T12:00:00Z');}
 function nextDay(day){return new Date(+dateAt(day)+864e5).toISOString().slice(0,10);}
-function label(s){return {work:'Work',home:'Home',personal:'Personal',open:'Open',waiting:'Waiting',delegated:'Delegated',review:'Needs review',done:'Completed'}[s]||s;}
+function label(s){return {work:'Work',home:'Home',personal:'Personal',open:'To do',waiting:'Blocked',delegated:'Delegated',review:'Needs a check',done:'Completed'}[s]||s;}
 function route(){const [raw,id]=location.hash.slice(1).split('/');const view=['today','archive','calendar',...OW.AREAS].includes(raw)?raw:'today';return {view,id:OW.AREAS.includes(view)&&/^[A-Za-z0-9_-]{1,100}$/.test(id||'')?id:''};}
 function go(view,id=''){const hash='#'+view+(id?'/'+id:'');if(location.hash!==hash)location.hash=hash;else render();}
-function projectList(area){return tasks.filter(t=>t.kind==='project'&&t.area===area&&t.status!=='dismissed').sort((a,b)=>a.title.localeCompare(b.title));}
+function projectList(area){return tasks.filter(t=>t.kind==='project'&&t.area===area&&t.status!=='dismissed').sort(OW.compare);}
 function projectsFor(area){return projectList(area);}
-function projectFor(t){return t.project&&projectList(t.area).find(p=>p.id===t.project);}
+function projectFor(t){return t.project&&tasks.find(p=>p.id===t.project&&p.kind==='project'&&p.area===t.area);}
 function jobs(){return tasks.filter(t=>t.kind!=='project');}
 let config=get(CFG,{}), mode=get(MODE,'demo')==='live'?'live':'demo', tasks=[], events=[], calendars=[], token='', deadline=0, calendarAllowed=false, loading=false, saving=false, stale=false, seenAt=null, generation=0, selectionVersion=0, pendingRefresh=false, editBase=null, gis=null;
 let banner='', level='', timelineOffset=0, lastRows=null, editTimer=null;
@@ -32,7 +32,7 @@ function applySetupLink(){
   mode='live';put(MODE,mode);
 }
 applySetupLink();
-const expanded=new Set(), selected=new Set(), pickedToday=new Set();let projectArea='work';
+const expanded=new Set(), selected=new Set(), pickedToday=new Set();let projectArea='work', projectEditId='', undoTimer=null;
 const blocksDialog=$('#blockEditor'), blockForm=$('#blockForm');
 const editor=$('#editor'), form=$('#taskForm'), setup=$('#setup'), setupForm=$('#setupForm'), projectEditor=$('#projectEditor'), projectForm=$('#projectForm');
 function status(text='',type=''){banner=text;level=type;const n=$('#notice');n.className='notice '+type;n.textContent=text;}
@@ -70,7 +70,7 @@ function demoEvents(){
 }
 function isLive(){return mode==='live'&&token&&Date.now()<deadline;}
 function clearLive(){
-  generation++; selectionVersion++; pendingRefresh=false; selected.clear(); pickedToday.clear(); lastRows=null;week=OW.schedule([]);token=''; deadline=0;calendarAllowed=false;calendars=[];tasks=[];events=[];calendarCapturedAt='';seenAt=null;stale=false;loading=false;
+  clearUndo();generation++; selectionVersion++; pendingRefresh=false; selected.clear(); pickedToday.clear(); lastRows=null;week=OW.schedule([]);token=''; deadline=0;calendarAllowed=false;calendars=[];tasks=[];events=[];calendarCapturedAt='';seenAt=null;stale=false;loading=false;
 }
 function showDemo(){
   clearLive(); mode='demo';put(MODE,mode);
@@ -226,7 +226,10 @@ async function save(changes,setError=msg=>status(msg,'error'),message='Saved.'){
 }
 function optionsFor(area,chosen=''){
   const sel=form.elements.project;sel.replaceChildren();
-  for(const [id,title] of [['','No project'],...projectsFor(area).map(p=>[p.id,p.title])]){const option=elm('option','',title);option.value=id;sel.append(option);}
+  const choices=[['','No project'],...projectsFor(area).map(p=>[p.id,p.title])];
+  const removed=projectFor({area,project:chosen});
+  if(removed?.status==='dismissed')choices.push([removed.id,removed.title+' (removed)']);
+  for(const [id,title] of choices){const option=elm('option','',title);option.value=id;sel.append(option);}
   sel.value=[...sel.options].some(o=>o.value===chosen)?chosen:'';
 }
 form.elements.area.addEventListener('change',()=>optionsFor(form.elements.area.value));
@@ -257,7 +260,7 @@ async function saveTask(close=false){
   $('#formError').textContent='';
   const base=editBase, delta=OW.patchFor(base,desired), id=base?.id||crypto.randomUUID();
   if(Object.keys(delta).length){
-    if(desired.status==='done'&&base?.status!=='done')delta.doneOn=OW.dateKey();
+    if(desired.status==='done'&&base?.status!=='done'){delta.doneOn=OW.dateKey();delta.doneFrom=base?.status||'open';}
     if(!await save([{id,patch:delta}],msg=>$('#formError').textContent=msg))return false;
     editBase={...base,...OW.clean(desired),id};
     if(mode==='live')void refresh(false);
@@ -273,26 +276,66 @@ function queueTaskEdit(){
 }
 form.addEventListener('input',queueTaskEdit);
 form.addEventListener('change',queueTaskEdit);
-function openProject(area){
+function openProject(area,project=null){
   if(!writable())return;
-  projectArea=area;projectForm.reset();$('#projectError').textContent='';projectEditor.showModal();projectForm.elements.title.focus();
+  projectArea=area;projectEditId=project?.id||'';projectForm.reset();
+  $('#projectError').textContent='';$('#projectHeading').textContent=project?'Edit project':'New project';
+  $('#projectSave').textContent=project?'Save project':'Create project';
+  $('#deleteProject').hidden=!project;$('#projectDeleteConfirm').hidden=true;
+  if(project){projectForm.elements.title.value=project.title;projectForm.elements.urgency.value=OW.urgency(project);}
+  projectEditor.showModal();projectForm.elements.title.focus();
 }
 projectForm.addEventListener('submit',async e=>{
-  e.preventDefault();const title=projectForm.elements.title.value.trim(),area=projectArea;
+  e.preventDefault();
+  const title=projectForm.elements.title.value.trim(),area=projectArea,urgency=Number(projectForm.elements.urgency.value),editing=!!projectEditId;
   if(!title){$('#projectError').textContent='Give the project a name.';return;}
-  if(projectsFor(area).some(p=>p.title.toLowerCase()===title.toLowerCase())){$('#projectError').textContent='This section already has that project.';return;}
-  const id=crypto.randomUUID();
-  if(await save([{id,patch:{kind:'project',title,area}}],msg=>$('#projectError').textContent=msg,'Project created.')){
+  if(projectsFor(area).some(p=>p.id!==projectEditId&&p.title.toLowerCase()===title.toLowerCase())){$('#projectError').textContent='This section already has that project.';return;}
+  const id=projectEditId||crypto.randomUUID(), patch=editing?{title,urgency}:{kind:'project',area,title,urgency};
+  if(await save([{id,patch}],msg=>$('#projectError').textContent=msg,editing?'Project saved.':'Project created.')){
     projectEditor.close();go(area,id);if(mode==='live')void refresh(false);
   }
 });
+$('#deleteProject').addEventListener('click',()=>{
+  if(saving||!projectEditId)return;
+  const n=jobs().filter(t=>t.project===projectEditId&&t.area===projectArea&&!['done','dismissed'].includes(t.status)).length;
+  $('#projectDeleteText').textContent=(n?(n===1?'1 unfinished task stays ':n+' unfinished tasks stay ')+'in '+label(projectArea)+'. ':'')+'Completed tasks stay in Archive. You can restore the project there.';
+  $('#projectDeleteConfirm').hidden=false;$('#cancelProjectDelete').focus();
+});
+$('#cancelProjectDelete').addEventListener('click',()=>{$('#projectDeleteConfirm').hidden=true;$('#deleteProject').focus();});
+$('#confirmProjectDelete').addEventListener('click',async()=>{
+  const project=projectsFor(projectArea).find(p=>p.id===projectEditId);if(!project||saving)return;
+  if(await save([{id:project.id,patch:{status:'dismissed'}}],msg=>$('#projectError').textContent=msg,'Project removed.')){
+    projectEditor.close();go(project.area);
+    if(mode==='live')void refresh(false);
+  }
+});
+function clearUndo(){
+  clearTimeout(undoTimer);const box=$('#undoBar');box.hidden=true;$('#undoAction').onclick=null;
+}
+function offerUndo(text,action){
+  clearUndo();if(mode==='live'&&!isLive())return;
+  const box=$('#undoBar');$('#undoText').textContent=text;box.hidden=false;
+  $('#undoAction').onclick=async()=>{if(saving)return;const ok=await action();if(ok)clearUndo();};
+  undoTimer=setTimeout(clearUndo,12000);
+}
+$('#undoClose').addEventListener('click',clearUndo);
 async function change(t,patch,message){
-  if(!writable())return;
-  if(await save([{id:t.id,patch}],undefined,message)&&mode==='live')void refresh(false);
+  if(!writable())return false;
+  const ok=await save([{id:t.id,patch}],undefined,message);
+  if(ok&&mode==='live')void refresh(false);
+  return ok;
 }
 async function toggle(t){
-  const done=t.status==='done';
-  await change(t,done?{status:'open',doneOn:''}:{status:'done',doneOn:OW.dateKey()},done?'Reopened.':'Completed.');
+  if(t.status==='done'){
+    await change(t,{status:t.doneFrom||'open',doneOn:'',doneFrom:''},'Reopened.');return;
+  }
+  if(await change(t,{status:'done',doneOn:OW.dateKey(),doneFrom:t.status},'Completed.')){
+    selected.delete(t.id);pickedToday.delete(t.id);updateSubmission();updatePlanBar(route().view);
+    offerUndo('Task completed.',()=>{
+      const current=tasks.find(x=>x.id===t.id);
+      return current?.status==='done'?change(current,{status:t.status,doneOn:'',doneFrom:''},'Completion undone.'):true;
+    });
+  }
 }
 async function submitSuggestions(){
   if(!writable())return;
@@ -473,6 +516,12 @@ function sections(){
   return n;
 }
 const urgencyNames={1:'Whenever',2:'Low',3:'Normal',4:'High',5:'Urgent'};
+function urgencyTag(item,compact=false){
+  const u=OW.urgency(item),tag=elm('span','tag '+(u===5?'urgent':u===4?'high':'low'));
+  const name='Urgency '+u+' of 5, '+urgencyNames[u];tag.setAttribute('aria-label',name);tag.title=name;
+  tag.append(elm('b','',String(u)));if(!compact)tag.append(document.createTextNode(' · '+urgencyNames[u]));
+  return tag;
+}
 function taskRow(t,{candidate=false,planning=false,scope='today',today=OW.dateKey()}={}){
   const row=elm('div','row '+t.area+(t.status==='done'?' done':''));row.dataset.task=t.id;
   if(candidate){
@@ -484,14 +533,14 @@ function taskRow(t,{candidate=false,planning=false,scope='today',today=OW.dateKe
     b.setAttribute('aria-label',(t.plan===today?'Already on Today: ':'Select for Today: ')+t.title);
     row.classList.toggle('picked',pickedToday.has(t.id));
     b.addEventListener('change',()=>{if(b.checked)pickedToday.add(t.id);else pickedToday.delete(t.id);row.classList.toggle('picked',b.checked);updatePlanBar(scope);});row.append(b);
-  }else if(t.status==='open'||t.status==='done'){
+  }else{
     const b=btn('check',t.status==='done'?'✓':'',()=>toggle(t));b.setAttribute('aria-label',(t.status==='done'?'Reopen ':'Complete ')+t.title);b.disabled=saving;row.append(b);
   }
   const body=elm('div','row-body'),meta=elm('div','row-meta');
   body.append(btn('row-title',t.title,()=>openTask(t)));
   if(!OW.AREAS.includes(scope))meta.append(elm('span','tag area',label(t.area)));
-  const project=projectFor(t);if(project)meta.append(elm('span','',project.title));
-  if(t.status==='done')meta.append(elm('span','',detailDate.format(dateAt(t.doneOn))));
+  const project=projectFor(t);if(project)meta.append(elm('span','',project.title+(project.status==='dismissed'?' (removed)':'')));
+  if(t.status==='done'&&OW.validDate(t.doneOn))meta.append(elm('span','',detailDate.format(dateAt(t.doneOn))));
   else if(t.due)meta.append(elm('span','',(t.due<today?'Overdue · ':t.due===today?'Due today':'Due ')+(t.due===today?'':detailDate.format(dateAt(t.due)))));
   else if(t.plan&&t.plan!==today&&!candidate)meta.append(elm('span','','Do '+detailDate.format(dateAt(t.plan))));
   if(planning&&t.plan===today)meta.append(elm('span','tag planned','On Today'));
@@ -499,15 +548,12 @@ function taskRow(t,{candidate=false,planning=false,scope='today',today=OW.dateKe
   if(candidate&&t.notes)body.append(elm('div','row-note',t.notes));row.append(body);
   const end=elm('div','row-end');
   if(t.status!=='done'){
-    if(['open','suggested'].includes(t.status)){
-      const u=OW.urgency(t),tag=elm('span','tag '+(u===5?'urgent':u===4?'high':'low'));
-      tag.setAttribute('aria-label','Urgency '+u+' of 5, '+urgencyNames[u]);
-      tag.append(elm('b','',String(u)),document.createTextNode(' · '+urgencyNames[u]));end.append(tag);
-    }else end.append(elm('span','tag state',label(t.status)));
+    end.append(urgencyTag(t));
+    if(candidate||planning&&t.status==='open'){
+      const done=btn('quiet finish','✓',()=>toggle(t));done.setAttribute('aria-label','Complete '+t.title);done.title='Complete';done.disabled=saving;end.append(done);
+    }
     if(candidate){
       const dismiss=btn('quiet','×',()=>change(t,{status:'dismissed'},'Suggestion dismissed.'));dismiss.setAttribute('aria-label','Dismiss '+t.title);dismiss.disabled=saving;end.append(dismiss);
-    }else if(planning&&t.status==='open'){
-      const done=btn('quiet finish','✓',()=>toggle(t));done.setAttribute('aria-label','Complete '+t.title);done.title='Complete';done.disabled=saving;end.append(done);
     }
   }
   if(end.childElementCount)row.append(end);return row;
@@ -597,28 +643,48 @@ function render(){
   }
   if(view==='archive'){
     const done=all.filter(t=>OW.archived(t,today)).sort((a,b)=>b.doneOn.localeCompare(a.doneOn)||String(b.updated).localeCompare(String(a.updated)));
-    root.append(header('','Archive'),list('Completed · last 30 days',done,{today,scope:'archive',empty:'No recent completions.'}));return;
+    root.append(header('','Archive'),list('Completed · last 30 days',done,{today,scope:'archive',empty:'No recent completions.'}));
+    const removed=tasks.filter(t=>t.kind==='project'&&t.status==='dismissed').sort(OW.compare);
+    if(removed.length){
+      const n=elm('section','list removed-projects'), title=elm('div','list-head');title.append(elm('h2','','Removed projects'));n.append(title);
+      for(const p of removed){
+        const row=elm('div','row '+p.area),body=elm('div','row-body'),restore=btn('quiet restore-project','Restore',()=>change(p,{status:'open'},'Project restored.'));
+        body.append(elm('strong','',p.title),elm('div','row-meta',label(p.area)));restore.disabled=saving;restore.setAttribute('aria-label','Restore '+p.title);row.append(body,restore);n.append(row);
+      }
+      root.append(n);
+    }
+    return;
   }
   const projects=projectsFor(view), current=projects.find(x=>x.id===id),name=current?.title||label(view);
   root.append(header(view,name,current?view:'today',current?'← '+label(view):'← Today',add));
-  if(!current){
+  if(current){
+    const manage=elm('div','project-manage'), edit=btn('muted-button','Edit project',()=>openProject(view,current));
+    edit.disabled=saving;manage.append(urgencyTag(current),edit);root.append(manage);
+  }else{
     const heading=elm('div','section-head');heading.append(elm('h2','','Projects'),btn('muted-button','＋ New project',()=>openProject(view)));root.append(heading);
     const grid=elm('div','project-grid');
     for(const pr of projects){
-      const b=btn('project '+view,pr.title,()=>go(view,pr.id));
-      b.append(elm('span','count',String(all.filter(t=>t.status==='open'&&t.area===view&&t.project===pr.id).length)+'  ›'));grid.append(b);
+      const b=btn('project '+view,'',()=>go(view,pr.id)), stats=elm('span','project-stats');
+      stats.append(urgencyTag(pr,true),elm('span','count',String(all.filter(t=>t.status==='open'&&t.area===view&&t.project===pr.id).length)+'  ›'));
+      b.append(elm('span','project-name',pr.title),stats);grid.append(b);
     }
     if(projects.length)root.append(grid);else root.append(elm('p','empty','No projects yet.'));
   }
   const here=all.filter(t=>t.area===view&&(!current||t.project===current.id));
   root.append(list(current?'Tasks':'All '+label(view).toLowerCase()+' tasks',here.filter(t=>t.status==='open').sort(OW.compare),{today,scope:view,planning:true,empty:'No open tasks.'}));
-  const parked=here.filter(t=>['waiting','delegated','review'].includes(t.status)).sort(OW.compare);
-  if(parked.length){
-    const d=elm('details','disclosure'),key=view+'/'+(current?.id||'general');d.open=expanded.has(key);
-    d.addEventListener('toggle',()=>{if(d.isConnected){if(d.open)expanded.add(key);else expanded.delete(key);}});
-    d.append(elm('summary','','Waiting & review · '+parked.length),list('Waiting & review',parked,{today,scope:view}));root.append(d);
-  }
   root.append(planBar(view));updatePlanBar(view);
+  for(const [state,help] of [
+    ['waiting','Something needs to happen before you can continue.'],
+    ['delegated','Someone else owns the next step.'],
+    ['review','Check whether these still need doing before moving them to To do.']
+  ]){
+    const items=here.filter(t=>t.status===state).sort(OW.compare);if(!items.length)continue;
+    const d=elm('details','disclosure status-group'),key=view+'/'+(current?.id||'general')+'/'+state;d.open=expanded.has(key);
+    d.addEventListener('toggle',()=>{if(d.isConnected){if(d.open)expanded.add(key);else expanded.delete(key);}});
+    const content=elm('div','status-content');content.append(elm('p','subtle',help));
+    for(const t of items)content.append(taskRow(t,{today,scope:view}));
+    d.append(elm('summary','',label(state)+' · '+items.length),content);root.append(d);
+  }
 }
 function picker(){
   const box=$('#calendarPicker');box.replaceChildren();

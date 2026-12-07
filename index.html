@@ -10,9 +10,9 @@
 <link rel="icon" type="image/png" sizes="192x192" href="./overwatch-icon-192.png">
 <link rel="apple-touch-icon" href="./overwatch-icon-192.png">
 <link rel="manifest" href="./manifest.webmanifest">
-<link rel="stylesheet" href="./style.css?v=19">
-<script src="./model.js?v=18" defer></script>
-<script src="./app.js?v=19" defer></script>
+<link rel="stylesheet" href="./style.css?v=20">
+<script src="./model.js?v=20" defer></script>
+<script src="./app.js?v=20" defer></script>
 </head>
 <body>
 <header class="top"><div class="wrap top-in"><button type="button" class="brand" id="brand"><span class="logo" aria-hidden="true">⌁</span> OVERWATCH</button><div class="tools"><span id="syncState" class="sync-state" role="status"></span><span id="mode" class="pill">Demo</span><button type="button" class="quiet" id="reconnect" hidden>Reconnect</button><button type="button" class="quiet" id="settings">Settings</button></div></div></header>
@@ -48,6 +48,7 @@
 <label>Plan for another day<input name="plan" type="date"></label></div>
 <label>Deadline<input name="due" type="date"></label>
 <label>Notes<textarea name="notes" maxlength="1400" rows="2"></textarea></label>
+<div id="editTaskTags"></div>
 <p class="subtle" id="taskHint"></p><p class="error" id="formError" role="alert"></p>
 <div class="dialog-actions"><button type="button" class="quiet close editor-close-text">Cancel</button><button class="primary" id="taskSubmit" type="submit">Add task</button></div></form></dialog>
 <dialog id="projectEditor"><form id="projectForm"><div class="dialog-head"><h2 id="projectHeading">New project</h2><button type="button" class="quiet close" aria-label="Close">×</button></div>

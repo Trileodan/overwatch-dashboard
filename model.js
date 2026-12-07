@@ -57,6 +57,21 @@ const OW = (() => {
   function archiveRows(all,today=dateKey()){
     return all.flatMap(t=>[...(archived(t,today)?[t]:[]),...Object.keys(t.repeatDone||{}).filter(d=>t.repeatDone[d]).map(d=>({...t,status:'done',doneOn:d,occurrence:d})).filter(entry=>archived(entry,today))]);
   }
+  const STARTER_TAGS=['Purchase','WFH'];
+  function tagName(value){
+    return typeof value==='string'?value.replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g,' ').trim().replace(/^#+\s*/,'').replace(/\s+/g,' ').slice(0,32).trim():'';
+  }
+  function tagKey(value){return tagName(value).toLocaleLowerCase('en-GB');}
+  function cleanTags(values,limit=12){
+    if(!Array.isArray(values))return [];
+    const out=new Map();
+    for(const value of values){const name=tagName(value),key=tagKey(name);
+      if(name&&!out.has(key))out.set(key,STARTER_TAGS.find(t=>tagKey(t)===key)||name);
+      if(out.size>=limit)break;
+    }
+    return [...out.values()];
+  }
+  function wfhRank(t){return Number(t.area==='work'&&t.tags?.some(tag=>tagKey(tag)==='wfh'));}
   function clean(input) {
     if (!input || typeof input !== 'object' || Array.isArray(input)) return {};
     const out=Object.create(null);
@@ -76,6 +91,7 @@ const OW = (() => {
       const history=Object.fromEntries(Object.entries(input.repeatDone).slice(0,400).filter(([d,b])=>validDate(d)&&typeof b==='boolean'));
       if(Object.keys(history).length)out.repeatDone=history;
     }
+    if(Array.isArray(input.tags))out.tags=cleanTags(input.tags);
     if (typeof input.notes==='string') out.notes=input.notes.trim().slice(0,1400);
     if (REOPEN.includes(input.doneFrom)||input.doneFrom==='') out.doneFrom=input.doneFrom;
     if (validDate(input.doneOn)||input.doneOn==='') out.doneOn=input.doneOn;
@@ -139,7 +155,7 @@ const OW = (() => {
     const sorted=[];
     for(const b of input){
       if(!b||!AREAS.includes(b.area)||!Number.isInteger(b.start)||!Number.isInteger(b.end)||b.start<0||b.end>1440||b.start>=b.end)return null;
-      sorted.push({area:b.area,start:b.start,end:b.end});
+      sorted.push({area:b.area,start:b.start,end:b.end,...(b.area==='work'&&b.focus==='wfh'?{focus:'wfh'}:{})});
     }
     sorted.sort((a,b)=>a.start-b.start);
     return sorted.some((b,i)=>i&&b.start<sorted[i-1].end)?null:sorted;
@@ -155,11 +171,12 @@ const OW = (() => {
     }
     return week;
   }
-  function activeArea(blocks,now){const min=minuteOfDay(now);return blocks?.find(b=>b.start<=min&&min<b.end)?.area||'';}
+  function activeArea(blocks,now){const min=minuteOfDay(now),b=blocks?.find(b=>b.start<=min&&min<b.end);return b?.focus||b?.area||'';}
   function compareForPeriod(a,b,area){
     const urgent=Number(urgency(b)===5)-Number(urgency(a)===5);
     if(urgent)return urgent;
     if(!area||urgency(a)===5)return compare(a,b);
+    if(area==='wfh'){const diff=wfhRank(b)-wfhRank(a);if(diff)return diff;area='work';}
     return Number(b.area===area)-Number(a.area===area)||compare(a,b);
   }
   const ORDER_ID='overwatch-today-order-';
@@ -184,7 +201,7 @@ const OW = (() => {
   }
   function compareToday(a,b,area){
     const urgent=Number(urgency(b)===5)-Number(urgency(a)===5);
-    return urgent||Number(!!b.repeat)-Number(!!a.repeat)||compareForPeriod(a,b,area);
+    return urgent||(area==='wfh'&&urgency(a)!==5?wfhRank(b)-wfhRank(a):0)||Number(!!b.repeat)-Number(!!a.repeat)||compareForPeriod(a,b,area);
   }
   const HABIT_ID='overwatch-habit-';
   function addDays(day,n){return new Date(Date.parse(day)+n*864e5).toISOString().slice(0,10);}
@@ -244,8 +261,8 @@ const OW = (() => {
     return new Date(time);
   }
   function patchFor(old,desired) {
-    const patch=clean(desired);return Object.fromEntries(Object.entries(patch).filter(([k,v])=>!old||(k==='repeat'?JSON.stringify(old.repeat??null)!==JSON.stringify(v):old[k]!==v)));
+    const patch=clean(desired);return Object.fromEntries(Object.entries(patch).filter(([k,v])=>!old||(k==='repeat'?JSON.stringify(old.repeat??null)!==JSON.stringify(v):k==='tags'?JSON.stringify(old.tags??[])!==JSON.stringify(v):old[k]!==v)));
   }
-  return {HEADER,AREAS,STATUSES,PRIORITIES,TZ,dateKey,validDate,clean,fold,urgency,compare,isToday,archived,minuteOfDay,startOfDay,patchFor,BLOCK_ID,dayIndex,cleanBlocks,schedule,activeArea,compareForPeriod,PEOPLE_ID,DEFAULT_PEOPLE,cleanPerson,people,repeatRule,repeatDay,nextRepeat,archiveRows,compareToday,ORDER_ID,dayOrders,orderToday,sectionJobCounts,recent,habits,HABIT_ID,HABIT_OPTIONS_ID,habitOptions,habitName,habitEntry,addDays,weekStart};
+  return {HEADER,AREAS,STATUSES,PRIORITIES,TZ,dateKey,validDate,clean,fold,urgency,compare,isToday,archived,minuteOfDay,startOfDay,patchFor,BLOCK_ID,dayIndex,cleanBlocks,schedule,activeArea,compareForPeriod,PEOPLE_ID,DEFAULT_PEOPLE,cleanPerson,people,repeatRule,repeatDay,nextRepeat,archiveRows,compareToday,ORDER_ID,dayOrders,orderToday,sectionJobCounts,recent,habits,HABIT_ID,HABIT_OPTIONS_ID,habitOptions,habitName,habitEntry,addDays,weekStart,STARTER_TAGS,tagName,tagKey,cleanTags};
 })();
 if(typeof module!=='undefined') module.exports=OW;

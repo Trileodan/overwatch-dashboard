@@ -152,6 +152,26 @@ const OW = (() => {
     if(!area||urgency(a)===5)return compare(a,b);
     return Number(b.area===area)-Number(a.area===area)||compare(a,b);
   }
+  const ORDER_ID='overwatch-today-order-';
+  function dayOrders(rows,today=dateKey()){
+    const id=ORDER_ID+today,seen=new Set();let ids=[];
+    for(const [op,key,,data] of rows.slice(1)){
+      if(key!==id||!keyRE.test(op||'')||seen.has(op))continue;
+      let raw;try{raw=JSON.parse(data)?.todayOrder;}catch{continue;}
+      if(!Array.isArray(raw)||raw.length>300||raw.some(x=>typeof x!=='string'||!keyRE.test(x)))continue;
+      ids=[...new Set(raw)];seen.add(op);
+    }
+    return ids;
+  }
+  function orderToday(items,area,manual=[]){
+    const pos=new Map(manual.map((id,i)=>[id,i]));
+    return [...items].sort((a,b)=>(pos.get(a.id)??Infinity)-(pos.get(b.id)??Infinity)||compareToday(a,b,area));
+  }
+  function sectionJobCounts(items){
+    const counts={work:0,home:0,personal:0};
+    for(const t of items)if(t.kind!=='project'&&AREAS.includes(t.area)&&['open','waiting','delegated'].includes(t.status))counts[t.area]++;
+    return counts;
+  }
   function compareToday(a,b,area){
     const urgent=Number(urgency(b)===5)-Number(urgency(a)===5);
     return urgent||Number(!!b.repeat)-Number(!!a.repeat)||compareForPeriod(a,b,area);
@@ -216,6 +236,6 @@ const OW = (() => {
   function patchFor(old,desired) {
     const patch=clean(desired);return Object.fromEntries(Object.entries(patch).filter(([k,v])=>!old||(k==='repeat'?JSON.stringify(old.repeat??null)!==JSON.stringify(v):old[k]!==v)));
   }
-  return {HEADER,AREAS,STATUSES,PRIORITIES,TZ,dateKey,validDate,clean,fold,urgency,compare,isToday,archived,minuteOfDay,startOfDay,patchFor,BLOCK_ID,dayIndex,cleanBlocks,schedule,activeArea,compareForPeriod,PEOPLE_ID,DEFAULT_PEOPLE,cleanPerson,people,repeatRule,repeatDay,nextRepeat,archiveRows,compareToday,recent,habits,HABIT_ID,HABIT_OPTIONS_ID,habitOptions,habitName,habitEntry,addDays,weekStart};
+  return {HEADER,AREAS,STATUSES,PRIORITIES,TZ,dateKey,validDate,clean,fold,urgency,compare,isToday,archived,minuteOfDay,startOfDay,patchFor,BLOCK_ID,dayIndex,cleanBlocks,schedule,activeArea,compareForPeriod,PEOPLE_ID,DEFAULT_PEOPLE,cleanPerson,people,repeatRule,repeatDay,nextRepeat,archiveRows,compareToday,ORDER_ID,dayOrders,orderToday,sectionJobCounts,recent,habits,HABIT_ID,HABIT_OPTIONS_ID,habitOptions,habitName,habitEntry,addDays,weekStart};
 })();
 if(typeof module!=='undefined') module.exports=OW;

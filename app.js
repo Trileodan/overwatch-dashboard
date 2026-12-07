@@ -1,6 +1,6 @@
 'use strict';
 const $=(s,base=document)=>base.querySelector(s);
-let calendarCapturedAt='';
+let calendarCapturedAt='', todayOrderRows=[], cancelTodayGesture=null;
 const DEMO='ow.demo.v2', SAMPLES='ow.demo.events', CFG='ow.config.v1', MODE='ow.mode.v1';
 const OUTBOX='ow.pending.v1.', TAB_SESSION='ow.tab-session.v1', REQUEST_MS=12000;
 const SCOPE='https://www.googleapis.com/auth/spreadsheets', CAL=['https://www.googleapis.com/auth/calendar.calendarlist.readonly','https://www.googleapis.com/auth/calendar.events.readonly'];
@@ -94,7 +94,7 @@ function cancelRequests(overdueOnly=false){
   for(const [controller,started] of requests)if(!overdueOnly||Date.now()-started>=REQUEST_MS)controller.abort();
 }
 function clearLive(){
-  cancelRequests();clearTabSession();savedMessage='';syncing=false;clearUndo();generation++; selectionVersion++; pendingRefresh=false; selected.clear(); pickedToday.clear(); lastRows=null;week=OW.schedule([]);peopleNames=[...OW.DEFAULT_PEOPLE];token=''; deadline=0;calendarAllowed=false;calendars=[];tasks=[];events=[];habitLog=[];habitConfig=[];habitManageOpen=false;habitManageDraft='';habitOffset=0;habitEdit=null;if(habitEditor.open)habitEditor.close();calendarCapturedAt='';seenAt=null;stale=false;loading=false;
+  cancelRequests();clearTabSession();savedMessage='';syncing=false;clearUndo();generation++; selectionVersion++; pendingRefresh=false; selected.clear(); pickedToday.clear(); lastRows=null;week=OW.schedule([]);peopleNames=[...OW.DEFAULT_PEOPLE];token=''; deadline=0;calendarAllowed=false;calendars=[];tasks=[];events=[];todayOrderRows=[];habitLog=[];habitConfig=[];habitManageOpen=false;habitManageDraft='';habitOffset=0;habitEdit=null;if(habitEditor.open)habitEditor.close();calendarCapturedAt='';seenAt=null;stale=false;loading=false;
 }
 function showDemo(){
   clearLive(); mode='demo';put(MODE,mode);
@@ -171,7 +171,8 @@ function pendingRows(){
 }
 function displayRows(rows,mergePending=true){
   const all=mergePending?[...rows,...pendingRows().flatMap(p=>p.batch)]:rows;
-  const taskRows=all.filter(row=>row[1]!==CALENDAR_SNAPSHOT&&row[1]!==OW.PEOPLE_ID&&!String(row[1]).startsWith(OW.HABIT_ID)&&!String(row[1]).startsWith(OW.BLOCK_ID));
+  todayOrderRows=all.filter(row=>String(row[1]).startsWith(OW.ORDER_ID));
+  const taskRows=all.filter(row=>row[1]!==CALENDAR_SNAPSHOT&&row[1]!==OW.PEOPLE_ID&&!String(row[1]).startsWith(OW.HABIT_ID)&&!String(row[1]).startsWith(OW.BLOCK_ID)&&!String(row[1]).startsWith(OW.ORDER_ID));
   tasks=OW.fold(taskRows);recentJobs=OW.recent(taskRows,tasks);
   week=OW.schedule(all);
   habitLog=OW.habits(all);habitConfig=OW.habitOptions(all);
@@ -207,7 +208,7 @@ async function refresh(withCalendars=true){
   if(!isLive()){if(token)sessionExpired();return;}
   if(loading){pendingRefresh=true;return;}
   const rev=generation, selection=selectionVersion;loading=true;
-  const before=JSON.stringify([tasks,events,calendarCapturedAt,week,habitLog,habitConfig,recentJobs]), previouslySeen=!!seenAt;
+  const before=JSON.stringify([tasks,events,calendarCapturedAt,week,habitLog,habitConfig,recentJobs,todayOrderRows]), previouslySeen=!!seenAt;
   try{
     const body=await googleRequest(rangeUrl()+'?valueRenderOption=UNFORMATTED_VALUE');
     if(rev!==generation||!isLive())return;
@@ -216,7 +217,7 @@ async function refresh(withCalendars=true){
     displayRows(rows);lastRows=rows;seenAt=new Date();stale=false;
     const pending=pendingRows().length;
     if(!config.useCalendar||!calendarAllowed){const snap=calendarSnapshot(rows);events=snap.events;calendarCapturedAt=snap.stamp;}
-    if(!previouslySeen||before!==JSON.stringify([tasks,events,calendarCapturedAt,week,habitLog,habitConfig,recentJobs])||$('#mode').textContent!=='Live')render();
+    if(!previouslySeen||before!==JSON.stringify([tasks,events,calendarCapturedAt,week,habitLog,habitConfig,recentJobs,todayOrderRows])||$('#mode').textContent!=='Live')render();
     if(pending){
       syncing=true;syncLabel();
       const send=async()=>{
@@ -231,8 +232,8 @@ async function refresh(withCalendars=true){
       if(navigator.locks)await navigator.locks.request('overwatch-sheet:'+config.sheet,{ifAvailable:true},lock=>lock?send():undefined);
       else await send();
       if(rev!==generation||!isLive())return;
-      const beforeWrite=JSON.stringify([tasks,week,habitLog,habitConfig]);displayRows(rows);
-      if(beforeWrite!==JSON.stringify([tasks,week,habitLog,habitConfig]))render();
+      const beforeWrite=JSON.stringify([tasks,week,habitLog,habitConfig,todayOrderRows]);displayRows(rows);
+      if(beforeWrite!==JSON.stringify([tasks,week,habitLog,habitConfig,todayOrderRows]))render();
       if(!pendingRows().length){status(savedMessage||'Changes synced.');savedMessage='';}
     }else if(level==='error'||banner==='Connecting…'){status('');}
     syncing=false;syncLabel();
@@ -630,10 +631,19 @@ function dayTimeline(today,isTomorrow=false){
 }
 function sections(){
   const n=elm('nav','section-buttons');n.setAttribute('aria-label','Open a section');
-  const icons={work:'▪',home:'⌂',personal:'✦'};
+  const icons={home:'⌂',personal:'✦'}, counts=OW.sectionJobCounts(jobs());
   for(const area of OW.AREAS){
-    const b=btn('section-button '+area,'',()=>go(area));const icon=elm('span','section-icon',icons[area]);icon.setAttribute('aria-hidden','true');
-    b.append(icon,elm('span','',label(area)),elm('span','arrow','›'));n.append(b);
+    const b=btn('section-button '+area,'',()=>go(area)),icon=elm('span','section-icon',icons[area]);
+    icon.setAttribute('aria-hidden','true');
+    if(area==='work'){
+      const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg'),shape=document.createElementNS(ns,'path');
+      svg.setAttribute('viewBox','0 0 24 24');shape.setAttribute('d','M3 7h18a1 1 0 0 1 1 1v11a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V8a1 1 0 0 1 1-1Zm5 0V5a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2M2 12l10 3 10-3m-10 1v3');svg.append(shape);icon.append(svg);
+    }
+    const count=counts[area],desc=count+' '+(count===1?'job':'jobs');
+    const words=elm('span','section-label');words.append(elm('span','',label(area)),elm('small','section-count',desc));
+    b.setAttribute('aria-label',label(area)+', '+desc);
+    const arrow=elm('span','arrow','›');arrow.setAttribute('aria-hidden','true');
+    b.append(icon,words,arrow);n.append(b);
   }
   return n;
 }
@@ -662,7 +672,7 @@ async function resolveInbox(t,keep){
   const ok=await change(t,{status:keep?'open':'dismissed',plan:''},keep?'Kept in '+label(t.area)+'. Not added to Today.':'Dismissed. Not added to your jobs.');
   if(ok&&!keep)offerUndo('Task dismissed.',()=>change(t,{status:t.status,plan:t.plan||''},'Restored to the inbox.'));
 }
-function taskRow(t,{candidate=false,historical=false,scheduled=false,planning=false,scope='today',today=OW.dateKey()}={}){
+function taskRow(t,{candidate=false,historical=false,scheduled=false,planning=false,scope='today',today=OW.dateKey(),sortable=false}={}){
   const row=elm('div','row '+t.area+(t.status==='done'?' done':''));row.dataset.task=t.id;if(candidate||historical)row.classList.add('inbox-row');
   if(candidate){
     const b=elm('input','');b.type='checkbox';b.checked=selected.has(t.id);b.setAttribute('aria-label','Select '+t.title);
@@ -708,7 +718,9 @@ function taskRow(t,{candidate=false,historical=false,scheduled=false,planning=fa
     done.setAttribute('aria-label',(t.status==='done'?'Reopen ':'Complete ')+t.title+(t.occurrence?' · '+detailDate.format(dateAt(t.occurrence)):''));
     done.title=t.status==='done'?'Reopen':'Complete';end.append(done);
   }
-  if(end.childElementCount)row.append(end);return row;
+  if(end.childElementCount)row.append(end);
+  if(sortable){const handle=btn('reorder-handle','⠿',()=>{});handle.setAttribute('aria-label','Reorder '+t.title+' (Up or Down arrow)');handle.title='Hold and drag to reorder';row.prepend(handle);}
+  return row;
 }
 function list(title,items,options={}){
   const n=elm('section','list'+(options.candidate?' review':'')),head=elm('div','list-head'),info=elm('div','');
@@ -721,8 +733,93 @@ function list(title,items,options={}){
     if(items.length)n.append(elm('h3','list-sub','Tasks'));
   }
   if(!items.length&&!options.calendar?.length)n.append(elm('p','empty',options.empty||'Nothing here.'));
-  else if(items.length)for(const task of items)n.append(taskRow(task,options));
+  else if(items.length){
+    if(options.sortable&&items.length>1&&items.length<=300){
+      const group=elm('div','today-sortable');
+      for(const task of items)group.append(taskRow(task,options));
+      n.append(group);wireTodayDrag(group,options.today);
+    }else for(const task of items)n.append(taskRow(task,{...options,sortable:false}));
+  }
   return n;
+}
+function wireTodayDrag(group,day){
+  let start=null,hold=0,raf=0,suppress=0;
+  const rows=()=>[...group.children], ids=()=>rows().map(r=>r.dataset.task);
+  const parentRow=target=>target instanceof Element&&target.closest('.row[data-task]');
+  function stop(){
+    clearTimeout(hold);cancelAnimationFrame(raf);
+    if(start?.active){start.row.classList.remove('is-reordering');group.classList.remove('is-reordering');suppress=Date.now()+650;}
+    if(start?.type==='pointer'&&group.hasPointerCapture(start.id))group.releasePointerCapture(start.id);
+    start=null;cancelTodayGesture=null;
+  }
+  function saveOrder(order,message='Today’s order saved.'){
+    if(OW.dateKey()!==day){render();return false;}
+    const saved=save([{id:OW.ORDER_ID+day,patch:{todayOrder:order}}],undefined,message);
+    if(saved&&mode==='live'&&isLive())void refresh(false);
+    return saved;
+  }
+  function move(y){
+    const row=start.row, r=row.getBoundingClientRect();
+    if(y<r.top+5){
+      let prev=row.previousElementSibling;
+      while(prev){const b=prev.getBoundingClientRect();if(y>b.top+b.height/2)break;group.insertBefore(row,prev);prev=row.previousElementSibling;}
+    }else if(y>r.bottom-5){
+      let next=row.nextElementSibling;
+      while(next){const b=next.getBoundingClientRect();if(y<b.top+b.height/2)break;group.insertBefore(next,row);next=row.nextElementSibling;}
+    }
+  }
+  function edge(){
+    if(!start?.active||!group.isConnected)return;
+    const y=start.y, bounds=group.getBoundingClientRect();
+    const d=y<63&&bounds.top<20?-11:y>innerHeight-63&&bounds.bottom>innerHeight-20?11:0;
+    if(d){const y0=window.scrollY;window.scrollBy(0,d);if(window.scrollY!==y0)move(y);}
+    raf=requestAnimationFrame(edge);
+  }
+  function begin(target,id,x,y,type){
+    if(start)return;
+    const row=parentRow(target);
+    if(!row||row.parentElement!==group||target.closest('input,a,button:not(.row-title):not(.reorder-handle)'))return;
+    start={row,id,x,initialY:y,y,type,active:false,original:ids()};
+    cancelTodayGesture=stop;
+    hold=setTimeout(()=>{
+      if(!start||!group.isConnected)return stop();
+      start.active=true;start.row.classList.add('is-reordering');group.classList.add('is-reordering');
+      if(type==='pointer')try{group.setPointerCapture(id);}catch{}
+      raf=requestAnimationFrame(edge);
+    },350);
+  }
+  function drag(id,x,y,event){
+    if(!start||start.id!==id)return;
+    if(!start.active){if(Math.abs(start.x-x)>9||Math.abs(start.initialY-y)>9)stop();return;}
+    if(event.cancelable)event.preventDefault();
+    start.y=y;move(y);
+  }
+  function finish(id,event,commit){
+    if(!start||start.id!==id)return;
+    const active=start.active, order=ids();
+    const changed=active&&start.original.some((v,i)=>order[i]!==v);
+    if(active&&event.cancelable)event.preventDefault();
+    stop();
+    if(!changed)return;
+    if(!commit||!saveOrder(order))render();
+  }
+  group.addEventListener('touchstart',e=>{if(e.touches.length!==1){if(start)finish(start.id,e,false);return;}const t=e.changedTouches[0];begin(e.target,t.identifier,t.clientX,t.clientY,'touch');},{passive:true});
+  group.addEventListener('touchmove',e=>{if(start?.type!=='touch')return;const t=[...e.changedTouches].find(x=>x.identifier===start.id);if(t)drag(t.identifier,t.clientX,t.clientY,e);},{passive:false});
+  for(const kind of ['touchend','touchcancel'])group.addEventListener(kind,e=>{if(start?.type==='touch'&&[...e.changedTouches].some(t=>t.identifier===start.id))finish(start.id,e,kind==='touchend');},{passive:false});
+  group.addEventListener('pointerdown',e=>{if(e.pointerType!=='touch'&&e.button===0)begin(e.target,e.pointerId,e.clientX,e.clientY,'pointer');});
+  group.addEventListener('pointermove',e=>{if(start?.type==='pointer')drag(e.pointerId,e.clientX,e.clientY,e);});
+  for(const kind of ['pointerup','pointercancel'])group.addEventListener(kind,e=>{if(start?.type==='pointer')finish(e.pointerId,e,kind==='pointerup');});
+  group.addEventListener('pointerleave',()=>{if(start?.type==='pointer'&&!start.active)stop();});
+  group.addEventListener('contextmenu',e=>{if(start||Date.now()<suppress)e.preventDefault();});
+  group.addEventListener('dragstart',e=>e.preventDefault());
+  group.addEventListener('click',e=>{if(start?.active||Date.now()<suppress){e.preventDefault();e.stopImmediatePropagation();}},{capture:true});
+  group.addEventListener('keydown',e=>{
+    if(!e.target.closest('.reorder-handle')||!['ArrowUp','ArrowDown'].includes(e.key))return;
+    const row=parentRow(e.target),order=ids(), old=order.indexOf(row.dataset.task), next=old+(e.key==='ArrowUp'?-1:1);
+    e.preventDefault();if(next<0||next>=order.length)return;
+    [order[old],order[next]]=[order[next],order[old]];
+    if(saveOrder(order,'Moved to position '+(next+1)+'.'))$('.today-sortable').children[next]?.querySelector('.reorder-handle')?.focus();
+  });
 }
 function updateSubmission(){
   const b=$('#submitSelected'), count=$('#selectionCount');
@@ -1024,6 +1121,7 @@ function habitsView(today){
   root.append(log);return root;
 }
 function render(){
+  cancelTodayGesture?.();
   const {view,id}=route(),today=OW.dateKey(),root=$('#views');renderedDay=today;renderedFocus=OW.activeArea(week[OW.dayIndex(today)],new Date());root.replaceChildren();
   const isConnected=!!isLive();
   $('#mode').textContent=mode==='demo'?'Demo':isConnected?(seenAt?(stale?'Sync paused':'Live'):'Connecting'):seenAt?'Sync paused':'Locked';
@@ -1042,7 +1140,7 @@ function render(){
     const incoming=all.filter(t=>t.status==='suggested').length, older=all.filter(t=>t.status==='review').length;
     const inbox=btn('muted-button inbox-link',incoming?'Task inbox · '+incoming+' new':older?'Task inbox · '+older+' to check':'Task inbox',()=>go('inbox'));
     actions.append(inbox,add);
-    root.append(dayTimeline(timelineOffset?nextDay(today):today,!!timelineOffset),actions,sections(),list('To do today',all.filter(t=>OW.isToday(t,today)).sort((a,b)=>OW.compareToday(a,b,renderedFocus)),{today,calendar:eventsOnDay(today),empty:'Nothing planned today.'}));updateClock();return;
+    root.append(dayTimeline(timelineOffset?nextDay(today):today,!!timelineOffset),actions,sections(),list('To do today',OW.orderToday(all.filter(t=>OW.isToday(t,today)),renderedFocus,OW.dayOrders(todayOrderRows.length?[OW.HEADER,...todayOrderRows]:[OW.HEADER],today)),{today,sortable:true,calendar:eventsOnDay(today),empty:'Nothing planned today.'}));updateClock();return;
   }
   if(view==='habits'){root.append(habitsView(today));return;}
   if(view==='recent'){root.append(recentView());return;}

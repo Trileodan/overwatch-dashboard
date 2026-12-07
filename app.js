@@ -809,7 +809,7 @@ function sections(){
   return n;
 }
 const urgencyNames={1:'Whenever',2:'Low',3:'Normal',4:'High',5:'Urgent'};
-function urgencyTone(u){return u===5?'urgent':u===4?'high':'low';}
+function urgencyTone(u){return 'urgency-'+u;}
 function urgencyTag(item,compact=false){
   const u=OW.urgency(item),tag=elm('span','tag '+urgencyTone(u));
   const name='Urgency '+u+' of 5, '+urgencyNames[u];tag.setAttribute('aria-label',name);tag.title=name;
@@ -1372,8 +1372,12 @@ function render(){
     const heading=elm('div','section-head');heading.append(elm('h2','','Projects'),btn('muted-button','＋ New project',()=>openProject(view)));root.append(heading);
     const grid=elm('div','project-grid');
     for(const pr of projects){
-      const b=btn('project '+view,'',()=>go(view,pr.id)), stats=elm('span','project-stats');
-      stats.append(urgencyTag(pr,true),elm('span','count',String(all.filter(t=>t.status==='open'&&(!t.repeat||OW.isToday(t,today))&&t.area===view&&t.project===pr.id).length)+'  ›'));
+      const u=OW.urgency(pr),count=all.filter(t=>['open','waiting','delegated'].includes(t.status)&&t.area===view&&t.project===pr.id).length;
+      const b=btn('project '+view+' '+urgencyTone(u),'',()=>go(view,pr.id)), stats=elm('span','project-stats');
+      b.setAttribute('aria-label',pr.title+', '+count+(count===1?' job':' jobs')+', urgency '+u+' of 5');
+      b.title='Urgency '+u+' of 5 · '+urgencyNames[u];
+      stats.append(elm('span','count',String(count)));
+      const arrow=elm('span','project-arrow','›');arrow.setAttribute('aria-hidden','true');stats.append(arrow);
       b.append(elm('span','project-name',pr.title),stats);grid.append(b);
     }
     if(projects.length)root.append(grid);else root.append(elm('p','empty','No projects yet.'));

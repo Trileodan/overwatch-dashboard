@@ -1,7 +1,7 @@
 # overwatch-dashboard
 Organisation Planner
 
-# Overwatch dashboard v11
+# Overwatch dashboard v12
 
 - **Today:** a midnight-to-23:59 timeline with a live UK-time marker. Timed
   events are coloured markers; all-day events sit above the timeline. Hover,
@@ -89,6 +89,14 @@ intentional Add or Submit. Active devices check for changes every 20 seconds
 and when brought back to the foreground. A failed write stays on that device
 until it can sync. **Synced** means no local changes are waiting to upload.
 
+## Phone shortcut
+
+Open the dashboard in Chrome on Android and use **Add to home screen**.
+An older shortcut might not replace its cached icon; remove just that shortcut
+and add a new one from Chrome. The shortcut opens the same dashboard and
+does not change Google sign-in or sync. Urgent alerts, if set up, are delivered
+in the private ChatGPT conversation rather than from the browser shortcut.
+
 ## Preview and publish
 
 Open `index.html` from the unzipped folder or serve it locally with
@@ -96,7 +104,7 @@ Open `index.html` from the unzipped folder or serve it locally with
 The fictional demo saves only on the current browser; it never mixes with
 the shared list.
 
-Put only `index.html`, `style.css`, `model.js`, `app.js` and `.nojekyll`
+Put the dashboard HTML, JS, CSS, manifest, PNG icons and `.nojekyll`
 in the root of a new GitHub repo. In **Settings → Pages**, choose **Deploy
 from a branch**, choose your default branch and **/(root)**. If replacing
 the original dashboard, replace the four app files together. The V1 demo

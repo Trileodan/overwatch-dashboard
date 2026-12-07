@@ -164,6 +164,23 @@ const OW = (() => {
     const activity=value.activity.trim().replace(/\s+/g,' ').slice(0,42);
     return activity?{activity,day:value.day,minutes:value.minutes}:null;
   }
+  const HABIT_OPTIONS_ID=HABIT_ID+'options-v1';
+  function habitName(value){
+    if(typeof value!=='string')return '';
+    const name=value.trim().replace(/\s+/g,' ').slice(0,42);
+    return name===':other'?'':name;
+  }
+  function habitOptions(rows){
+    const options=new Map(),seen=new Set();
+    for(const [op,id,,json] of rows.slice(1)){
+      if(id!==HABIT_OPTIONS_ID||!keyRE.test(op||'')||seen.has(op))continue;
+      let value;try{value=JSON.parse(json)?.habitOption;}catch{continue;}
+      const activity=habitName(value?.activity);
+      if(!activity||typeof value.active!=='boolean')continue;
+      seen.add(op);options.set(activity.toLowerCase(),{activity,active:value.active});
+    }
+    return [...options.values()];
+  }
   function habits(rows){
     const log=new Map(), seen=new Set();
     for(const [op,id,at,data] of rows.slice(1)){
@@ -199,6 +216,6 @@ const OW = (() => {
   function patchFor(old,desired) {
     const patch=clean(desired);return Object.fromEntries(Object.entries(patch).filter(([k,v])=>!old||(k==='repeat'?JSON.stringify(old.repeat??null)!==JSON.stringify(v):old[k]!==v)));
   }
-  return {HEADER,AREAS,STATUSES,PRIORITIES,TZ,dateKey,validDate,clean,fold,urgency,compare,isToday,archived,minuteOfDay,startOfDay,patchFor,BLOCK_ID,dayIndex,cleanBlocks,schedule,activeArea,compareForPeriod,PEOPLE_ID,DEFAULT_PEOPLE,cleanPerson,people,repeatRule,repeatDay,nextRepeat,archiveRows,compareToday,recent,habits,HABIT_ID,habitEntry,addDays,weekStart};
+  return {HEADER,AREAS,STATUSES,PRIORITIES,TZ,dateKey,validDate,clean,fold,urgency,compare,isToday,archived,minuteOfDay,startOfDay,patchFor,BLOCK_ID,dayIndex,cleanBlocks,schedule,activeArea,compareForPeriod,PEOPLE_ID,DEFAULT_PEOPLE,cleanPerson,people,repeatRule,repeatDay,nextRepeat,archiveRows,compareToday,recent,habits,HABIT_ID,HABIT_OPTIONS_ID,habitOptions,habitName,habitEntry,addDays,weekStart};
 })();
 if(typeof module!=='undefined') module.exports=OW;

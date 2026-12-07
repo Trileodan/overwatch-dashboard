@@ -22,7 +22,7 @@ function jobs(){return tasks.filter(t=>t.kind!=='project');}
 let config=get(CFG,{}), mode=get(MODE,'demo')==='live'?'live':'demo', tasks=[], events=[], calendars=[], token='', deadline=0, calendarAllowed=false, loading=false, syncing=false, stale=false, seenAt=null, generation=0, selectionVersion=0, pendingRefresh=false, editBase=null, gis=null;
 const requests=new Map();
 let savedMessage='', lastSavedMs=0;
-let habitOffset=0, habitLog=[], habitEdit=null, recentJobs=[];
+let habitOffset=0, habitLog=[], habitConfig=[], habitManageOpen=false, habitManageDraft='', habitEdit=null, recentJobs=[];
 const TIMER_KEY='ow.habit-timer.v1.';
 const HABIT_STARTERS=['Gaming','TV','Gym','Exercise'];
 let inboxCategory='all', banner='', level='', timelineOffset=0, lastRows=null, editTimer=null;
@@ -94,7 +94,7 @@ function cancelRequests(overdueOnly=false){
   for(const [controller,started] of requests)if(!overdueOnly||Date.now()-started>=REQUEST_MS)controller.abort();
 }
 function clearLive(){
-  cancelRequests();clearTabSession();savedMessage='';syncing=false;clearUndo();generation++; selectionVersion++; pendingRefresh=false; selected.clear(); pickedToday.clear(); lastRows=null;week=OW.schedule([]);peopleNames=[...OW.DEFAULT_PEOPLE];token=''; deadline=0;calendarAllowed=false;calendars=[];tasks=[];events=[];habitLog=[];habitOffset=0;habitEdit=null;if(habitEditor.open)habitEditor.close();calendarCapturedAt='';seenAt=null;stale=false;loading=false;
+  cancelRequests();clearTabSession();savedMessage='';syncing=false;clearUndo();generation++; selectionVersion++; pendingRefresh=false; selected.clear(); pickedToday.clear(); lastRows=null;week=OW.schedule([]);peopleNames=[...OW.DEFAULT_PEOPLE];token=''; deadline=0;calendarAllowed=false;calendars=[];tasks=[];events=[];habitLog=[];habitConfig=[];habitManageOpen=false;habitManageDraft='';habitOffset=0;habitEdit=null;if(habitEditor.open)habitEditor.close();calendarCapturedAt='';seenAt=null;stale=false;loading=false;
 }
 function showDemo(){
   clearLive(); mode='demo';put(MODE,mode);
@@ -174,7 +174,7 @@ function displayRows(rows,mergePending=true){
   const taskRows=all.filter(row=>row[1]!==CALENDAR_SNAPSHOT&&row[1]!==OW.PEOPLE_ID&&!String(row[1]).startsWith(OW.HABIT_ID)&&!String(row[1]).startsWith(OW.BLOCK_ID));
   tasks=OW.fold(taskRows);recentJobs=OW.recent(taskRows,tasks);
   week=OW.schedule(all);
-  habitLog=OW.habits(all);
+  habitLog=OW.habits(all);habitConfig=OW.habitOptions(all);
   const names=OW.people(all);
   if(JSON.stringify(names)!==JSON.stringify(peopleNames)){
     peopleNames=names;
@@ -207,7 +207,7 @@ async function refresh(withCalendars=true){
   if(!isLive()){if(token)sessionExpired();return;}
   if(loading){pendingRefresh=true;return;}
   const rev=generation, selection=selectionVersion;loading=true;
-  const before=JSON.stringify([tasks,events,calendarCapturedAt,week,habitLog,recentJobs]), previouslySeen=!!seenAt;
+  const before=JSON.stringify([tasks,events,calendarCapturedAt,week,habitLog,habitConfig,recentJobs]), previouslySeen=!!seenAt;
   try{
     const body=await googleRequest(rangeUrl()+'?valueRenderOption=UNFORMATTED_VALUE');
     if(rev!==generation||!isLive())return;
@@ -216,7 +216,7 @@ async function refresh(withCalendars=true){
     displayRows(rows);lastRows=rows;seenAt=new Date();stale=false;
     const pending=pendingRows().length;
     if(!config.useCalendar||!calendarAllowed){const snap=calendarSnapshot(rows);events=snap.events;calendarCapturedAt=snap.stamp;}
-    if(!previouslySeen||before!==JSON.stringify([tasks,events,calendarCapturedAt,week,habitLog,recentJobs])||$('#mode').textContent!=='Live')render();
+    if(!previouslySeen||before!==JSON.stringify([tasks,events,calendarCapturedAt,week,habitLog,habitConfig,recentJobs])||$('#mode').textContent!=='Live')render();
     if(pending){
       syncing=true;syncLabel();
       const send=async()=>{
@@ -231,8 +231,8 @@ async function refresh(withCalendars=true){
       if(navigator.locks)await navigator.locks.request('overwatch-sheet:'+config.sheet,{ifAvailable:true},lock=>lock?send():undefined);
       else await send();
       if(rev!==generation||!isLive())return;
-      const beforeWrite=JSON.stringify([tasks,week,habitLog]);displayRows(rows);
-      if(beforeWrite!==JSON.stringify([tasks,week,habitLog]))render();
+      const beforeWrite=JSON.stringify([tasks,week,habitLog,habitConfig]);displayRows(rows);
+      if(beforeWrite!==JSON.stringify([tasks,week,habitLog,habitConfig]))render();
       if(!pendingRows().length){status(savedMessage||'Changes synced.');savedMessage='';}
     }else if(level==='error'||banner==='Connecting…'){status('');}
     syncing=false;syncLabel();
@@ -826,8 +826,53 @@ function openHabits(){
 }
 function habitNames(){
   const names=new Map();
-  for(const name of [...HABIT_STARTERS,...habitLog.map(x=>x.activity)])if(!names.has(name.toLowerCase()))names.set(name.toLowerCase(),name);
+  for(const value of [...HABIT_STARTERS,...habitLog.map(x=>x.activity)]){
+    const name=OW.habitName(value);if(name&&!names.has(name.toLowerCase()))names.set(name.toLowerCase(),name);
+  }
+  for(const {activity,active} of habitConfig){const key=activity.toLowerCase();if(active)names.set(key,activity);else names.delete(key);}
   return [...names.values()];
+}
+function setHabitOption(activity,active){
+  const message=active?'Habit added.':'Habit removed from your list. Logged time is kept.';
+  const saved=save([{id:OW.HABIT_OPTIONS_ID,patch:{habitOption:{activity,active}}}],undefined,message);
+  if(saved&&mode==='live'&&isLive())void refresh(false);
+  return saved;
+}
+function manageHabits(){
+  const section=elm('details','disclosure habit-manage');
+  section.open=habitManageOpen;
+  section.addEventListener('toggle',()=>{habitManageOpen=section.open;});
+  section.append(elm('summary','','Manage habits'));
+  const panel=elm('div','habit-manage-panel'), form=elm('form','habit-add-form'), input=elm('input','');
+  input.type='text';input.maxLength=42;input.required=true;input.placeholder='e.g. Reading';input.id='newHabitName';input.value=habitManageDraft;
+  input.addEventListener('input',()=>{habitManageDraft=input.value;input.setCustomValidity('');});
+  const label=elm('label','','Habit name');label.htmlFor=input.id;
+  const add=elm('button','muted-button','Add habit');add.type='submit';
+  form.append(label,input,add);
+  form.addEventListener('submit',e=>{
+    e.preventDefault();
+    const activity=OW.habitName(input.value);
+    if(!activity||habitNames().some(x=>x.toLowerCase()===activity.toLowerCase())){
+      input.setCustomValidity(activity?'That habit is already on your list.':'Enter a habit name.');input.reportValidity();return;
+    }
+    const old=habitManageDraft;habitManageDraft='';habitManageOpen=true;
+    if(!setHabitOption(activity,true))habitManageDraft=old;else $('#newHabitName')?.focus();
+  });
+  panel.append(form,elm('p','subtle','Removing a habit keeps all the time you’ve logged.'));
+  const current=runningTimer();
+  for(const name of habitNames()){
+    const row=elm('div','habit-manage-row'), remove=btn('muted-button','Remove',()=>{
+      habitManageOpen=true;
+      if(setHabitOption(name,false)){
+        offerUndo('Habit removed. Logged time kept.',()=>setHabitOption(name,true));
+        $('#newHabitName')?.focus();
+      }
+    });
+    remove.setAttribute('aria-label','Remove '+name+' habit');
+    if(current?.activity.toLowerCase()===name.toLowerCase()){remove.disabled=true;remove.title='Stop or cancel the timer first';}
+    row.append(elm('span','',name),remove);panel.append(row);
+  }
+  section.append(panel);return section;
 }
 function showCustomHabit(){
   const custom=habitForm.elements.activity.value===':other';$('#customHabit').hidden=!custom;habitForm.elements.custom.required=custom;
@@ -837,11 +882,12 @@ function openHabit(entry=null){
   habitEdit=entry;habitForm.reset();$('#habitError').textContent='';
   $('#habitHeading').textContent=entry?'Edit time entry':'Log time';
   $('#removeHabit').hidden=!entry;
-  const today=OW.dateKey(), menu=habitForm.elements.activity;menu.replaceChildren();
-  for(const [v,n] of [['','Choose an activity'],...habitNames().map(n=>[n,n]),[':other','New activity…']]){
+  const today=OW.dateKey(), menu=habitForm.elements.activity, names=habitNames();menu.replaceChildren();
+  if(entry&&!names.some(n=>n.toLowerCase()===entry.activity.toLowerCase()))names.push(entry.activity);
+  for(const [v,n] of [['','Choose an activity'],...names.map(n=>[n,n]),[':other','New activity…']]){
     const o=elm('option','',n);o.value=v;menu.append(o);
   }
-  menu.required=true;menu.value=entry?habitNames().find(n=>n.toLowerCase()===entry.activity.toLowerCase())||'':'';
+  menu.required=true;menu.value=entry?names.find(n=>n.toLowerCase()===entry.activity.toLowerCase())||'':'';
   habitForm.elements.day.max=today;
   habitForm.elements.day.value=entry?.day||(habitOffset?periodForHabits().start:today);
   habitForm.elements.minutes.value=entry?.minutes||'';
@@ -930,8 +976,8 @@ function timerCards(today,entries,locked=false){
   const wrap=elm('div','habit-timer-wrap'),grid=elm('div','habit-grid');
   wrap.append(elm('p','subtle habit-timer-help',current?'Tap again to stop and log.':'Tap an activity to start a timer.'));
   for(const {name,minutes} of groups.values()){
-    const active=current?.activity===name;
-    const card=btn('habit-card'+(active?' running':''),'',()=>touchHabit(name,active));
+    const active=current?.activity.toLowerCase()===name.toLowerCase();
+    const card=btn('habit-card'+(active?' running':''),'',()=>touchHabit(active?current.activity:name,active));
     card.disabled=!!current&&!active;card.setAttribute('aria-label',(active?'Stop and log ':'Start ')+name+' timer');
     const duration=elm('strong','',active?elapsedTimer(current):minutesLabel(minutes));
     if(active)duration.dataset.habitElapsed='';
@@ -939,6 +985,7 @@ function timerCards(today,entries,locked=false){
   }
   wrap.append(grid);
   if(current)wrap.append(btn('quiet habit-cancel','Cancel timer',()=>cancelHabit(current)));
+  else if(!groups.size)wrap.append(elm('p','empty','No habits yet. Add one under Manage habits.'));
   return wrap;
 }
 function recentView(){
@@ -965,7 +1012,7 @@ function habitsView(today){
   nav.append(earlier,range,later);
   const totals=elm('div','habit-total');totals.append(elm('strong','',minutesLabel(total)),elm('span','','Total time logged'));
   box.append(nav,totals);
-  box.append(timerCards(today,entries));root.append(box);
+  box.append(timerCards(today,entries));root.append(box,manageHabits());
   const log=elm('section','list'), heading=elm('div','list-head');heading.append(elm('h2','','Time entries'));log.append(heading);
   if(!entries.length)log.append(elm('p','empty','No time logged for this week.'));
   for(const entry of entries){

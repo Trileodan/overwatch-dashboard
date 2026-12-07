@@ -10,15 +10,15 @@
 <link rel="icon" type="image/png" sizes="192x192" href="./overwatch-icon-192.png">
 <link rel="apple-touch-icon" href="./overwatch-icon-192.png">
 <link rel="manifest" href="./manifest.webmanifest">
-<link rel="stylesheet" href="./style.css?v=13">
-<script src="./model.js?v=13" defer></script>
-<script src="./app.js?v=13" defer></script>
+<link rel="stylesheet" href="./style.css?v=14">
+<script src="./model.js?v=14" defer></script>
+<script src="./app.js?v=14" defer></script>
 </head>
 <body>
 <header class="top"><div class="wrap top-in"><button type="button" class="brand" id="brand"><span class="logo" aria-hidden="true">⌁</span> OVERWATCH</button><div class="tools"><span id="syncState" class="sync-state" role="status"></span><span id="mode" class="pill">Demo</span><button type="button" class="quiet" id="reconnect" hidden>Reconnect</button><button type="button" class="quiet" id="settings">Settings</button></div></div></header>
 <main class="wrap">
 <div id="views"></div>
-<footer><div><button type="button" id="archive" class="quiet">Archive</button><button type="button" id="calendar" class="quiet">Calendar</button><button type="button" id="habits" class="quiet">Habits</button></div><button type="button" id="refresh" class="quiet" hidden>Refresh now</button></footer>
+<footer aria-label="Dashboard tools"><div class="footer-tools"><button type="button" id="archive" class="tool-button">Archive</button><button type="button" id="calendar" class="tool-button">Calendar</button><button type="button" id="habits" class="tool-button">Habits</button></div><button type="button" id="refresh" class="tool-button refresh-tool" hidden>Refresh now</button></footer>
 <p class="notice" id="notice" role="status" aria-live="polite"></p>
 </main>
 <div class="undo-bar" id="undoBar" hidden><span id="undoText" role="status"></span><button type="button" id="undoAction">Undo</button><button type="button" id="undoClose" aria-label="Dismiss undo">×</button></div>

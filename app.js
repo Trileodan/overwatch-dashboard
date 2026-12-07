@@ -13,7 +13,7 @@ function btn(cls,txt,action){const b=elm('button',cls,txt);b.type='button';b.add
 function dateAt(d){return new Date(d+'T12:00:00Z');}
 function nextDay(day){return new Date(+dateAt(day)+864e5).toISOString().slice(0,10);}
 function label(s){return {work:'Work',home:'Home',personal:'Personal',open:'To do',waiting:'Blocked',delegated:'Delegated',review:'Needs a check',done:'Completed'}[s]||s;}
-function route(){const [raw,id]=location.hash.slice(1).split('/');const view=['today','archive','calendar','inbox','recurring','habits','recent',...OW.AREAS].includes(raw)?raw:'today';return {view,id:OW.AREAS.includes(view)&&/^[A-Za-z0-9_-]{1,100}$/.test(id||'')?id:''};}
+function route(){const [raw,id]=location.hash.slice(1).split('/');const view=['today','archive','calendar','inbox','recurring','habits','manage-habits','recent',...OW.AREAS].includes(raw)?raw:'today';return {view,id:OW.AREAS.includes(view)&&/^[A-Za-z0-9_-]{1,100}$/.test(id||'')?id:''};}
 function go(view,id=''){const hash='#'+view+(id?'/'+id:'');if(location.hash!==hash)location.hash=hash;else render();}
 function projectList(area){return tasks.filter(t=>t.kind==='project'&&t.area===area&&t.status!=='dismissed').sort(OW.compare);}
 function projectsFor(area){return projectList(area);}
@@ -22,7 +22,7 @@ function jobs(){return tasks.filter(t=>t.kind!=='project');}
 let config=get(CFG,{}), mode=get(MODE,'demo')==='live'?'live':'demo', tasks=[], events=[], calendars=[], token='', deadline=0, calendarAllowed=false, loading=false, syncing=false, stale=false, seenAt=null, generation=0, selectionVersion=0, pendingRefresh=false, editBase=null, gis=null;
 const requests=new Map();
 let savedMessage='', lastSavedMs=0;
-let habitOffset=0, habitLog=[], habitConfig=[], habitManageOpen=false, habitManageDraft='', habitEdit=null, recentJobs=[];
+let habitOffset=0, habitLog=[], habitConfig=[], habitManageDraft='', habitEdit=null, recentJobs=[];
 const TIMER_KEY='ow.habit-timer.v1.';
 const HABIT_STARTERS=['Gaming','TV','Gym','Exercise'];
 let inboxCategory='all', banner='', level='', timelineOffset=0, lastRows=null, editTimer=null;
@@ -94,7 +94,7 @@ function cancelRequests(overdueOnly=false){
   for(const [controller,started] of requests)if(!overdueOnly||Date.now()-started>=REQUEST_MS)controller.abort();
 }
 function clearLive(){
-  cancelRequests();clearTabSession();savedMessage='';syncing=false;clearUndo();generation++; selectionVersion++; pendingRefresh=false; selected.clear(); pickedToday.clear(); lastRows=null;week=OW.schedule([]);peopleNames=[...OW.DEFAULT_PEOPLE];token=''; deadline=0;calendarAllowed=false;calendars=[];tasks=[];events=[];todayOrderRows=[];habitLog=[];habitConfig=[];habitManageOpen=false;habitManageDraft='';habitOffset=0;habitEdit=null;if(habitEditor.open)habitEditor.close();calendarCapturedAt='';seenAt=null;stale=false;loading=false;
+  cancelRequests();clearTabSession();savedMessage='';syncing=false;clearUndo();generation++; selectionVersion++; pendingRefresh=false; selected.clear(); pickedToday.clear(); lastRows=null;week=OW.schedule([]);peopleNames=[...OW.DEFAULT_PEOPLE];token=''; deadline=0;calendarAllowed=false;calendars=[];tasks=[];events=[];todayOrderRows=[];habitLog=[];habitConfig=[];habitManageDraft='';habitOffset=0;habitEdit=null;if(habitEditor.open)habitEditor.close();calendarCapturedAt='';seenAt=null;stale=false;loading=false;
 }
 function showDemo(){
   clearLive(); mode='demo';put(MODE,mode);
@@ -936,10 +936,7 @@ function setHabitOption(activity,active){
   return saved;
 }
 function manageHabits(){
-  const section=elm('details','disclosure habit-manage');
-  section.open=habitManageOpen;
-  section.addEventListener('toggle',()=>{habitManageOpen=section.open;});
-  section.append(elm('summary','','Manage habits'));
+  const section=elm('section','list habit-manage');
   const panel=elm('div','habit-manage-panel'), form=elm('form','habit-add-form'), input=elm('input','');
   input.type='text';input.maxLength=42;input.required=true;input.placeholder='e.g. Reading';input.id='newHabitName';input.value=habitManageDraft;
   input.addEventListener('input',()=>{habitManageDraft=input.value;input.setCustomValidity('');});
@@ -952,14 +949,14 @@ function manageHabits(){
     if(!activity||habitNames().some(x=>x.toLowerCase()===activity.toLowerCase())){
       input.setCustomValidity(activity?'That habit is already on your list.':'Enter a habit name.');input.reportValidity();return;
     }
-    const old=habitManageDraft;habitManageDraft='';habitManageOpen=true;
+    const old=habitManageDraft;habitManageDraft='';
     if(!setHabitOption(activity,true))habitManageDraft=old;else $('#newHabitName')?.focus();
   });
   panel.append(form,elm('p','subtle','Removing a habit keeps all the time you’ve logged.'));
   const current=runningTimer();
   for(const name of habitNames()){
     const row=elm('div','habit-manage-row'), remove=btn('muted-button','Remove',()=>{
-      habitManageOpen=true;
+      
       if(setHabitOption(name,false)){
         offerUndo('Habit removed. Logged time kept.',()=>setHabitOption(name,true));
         $('#newHabitName')?.focus();
@@ -1082,7 +1079,7 @@ function timerCards(today,entries,locked=false){
   }
   wrap.append(grid);
   if(current)wrap.append(btn('quiet habit-cancel','Cancel timer',()=>cancelHabit(current)));
-  else if(!groups.size)wrap.append(elm('p','empty','No habits yet. Add one under Manage habits.'));
+  else if(!groups.size)wrap.append(elm('p','empty','No habits yet. Add one in Settings → Manage habits.'));
   return wrap;
 }
 function recentView(){
@@ -1109,7 +1106,7 @@ function habitsView(today){
   nav.append(earlier,range,later);
   const totals=elm('div','habit-total');totals.append(elm('strong','',minutesLabel(total)),elm('span','','Total time logged'));
   box.append(nav,totals);
-  box.append(timerCards(today,entries));root.append(box,manageHabits());
+  box.append(timerCards(today,entries));root.append(box);
   const log=elm('section','list'), heading=elm('div','list-head');heading.append(elm('h2','','Time entries'));log.append(heading);
   if(!entries.length)log.append(elm('p','empty','No time logged for this week.'));
   for(const entry of entries){
@@ -1143,6 +1140,7 @@ function render(){
     root.append(dayTimeline(timelineOffset?nextDay(today):today,!!timelineOffset),actions,sections(),list('To do today',OW.orderToday(all.filter(t=>OW.isToday(t,today)),renderedFocus,OW.dayOrders(todayOrderRows.length?[OW.HEADER,...todayOrderRows]:[OW.HEADER],today)),{today,sortable:true,calendar:eventsOnDay(today),empty:'Nothing planned today.'}));updateClock();return;
   }
   if(view==='habits'){root.append(habitsView(today));return;}
+  if(view==='manage-habits'){root.append(header('personal','Manage habits','habits','← Habits'),manageHabits());return;}
   if(view==='recent'){root.append(recentView());return;}
   if(view==='inbox'){root.append(inboxView(all,today));updateSubmission();return;}
   if(view==='recurring'){
@@ -1292,6 +1290,7 @@ $('#habits').addEventListener('click',openHabits);
 $('#settings').addEventListener('click',openSetup);
 $('#settingsBlocks').addEventListener('click',()=>{setup.close();openBlocks(timelineOffset&&route().view==='today'?nextDay(OW.dateKey()):OW.dateKey());});
 $('#settingsPeople').addEventListener('click',()=>{setup.close();openPeople();});
+$('#settingsHabits').addEventListener('click',()=>{if(!writable())return;setup.close();habitManageDraft='';go('manage-habits');});
 $('#settingsRepeat').addEventListener('click',()=>{setup.close();go('recurring');});
 setupForm.elements.showDemoEvents.addEventListener('change',()=>{
   if(mode!=='demo')return;

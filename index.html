@@ -12,7 +12,7 @@
 <link rel="manifest" href="./manifest.webmanifest">
 <link rel="stylesheet" href="./style.css?v=16">
 <script src="./model.js?v=15" defer></script>
-<script src="./app.js?v=15" defer></script>
+<script src="./app.js?v=17" defer></script>
 </head>
 <body>
 <header class="top"><div class="wrap top-in"><button type="button" class="brand" id="brand"><span class="logo" aria-hidden="true">⌁</span> OVERWATCH</button><div class="tools"><span id="syncState" class="sync-state" role="status"></span><span id="mode" class="pill">Demo</span><button type="button" class="quiet" id="reconnect" hidden>Reconnect</button><button type="button" class="quiet" id="settings">Settings</button></div></div></header>
@@ -77,7 +77,7 @@
 <div class="dialog-actions"><button type="button" class="quiet close">Done</button><button type="submit" class="primary">Add name</button></div>
 <p id="peopleError" class="error" role="alert"></p></form></dialog>
 <dialog id="setup"><form id="setupForm"><div class="dialog-head"><h2>Settings</h2><button type="button" class="quiet close" aria-label="Close">×</button></div>
-<div id="settingsTools" class="settings-tools"><button type="button" class="muted-button" id="settingsBlocks">Edit time blocks</button><button type="button" class="muted-button" id="settingsPeople">Delegation names</button><button type="button" class="muted-button" id="settingsRepeat">Recurring tasks</button></div><label id="sampleSetting" class="line-label"><input name="showDemoEvents" type="checkbox"> Show sample calendar events</label>
+<div id="settingsTools" class="settings-tools"><button type="button" class="muted-button" id="settingsBlocks">Edit time blocks</button><button type="button" class="muted-button" id="settingsPeople">Delegation names</button><button type="button" class="muted-button" id="settingsRepeat">Recurring tasks</button><button type="button" class="muted-button" id="settingsHabits">Manage habits</button></div><label id="sampleSetting" class="line-label"><input name="showDemoEvents" type="checkbox"> Show sample calendar events</label>
 <p>The demo is only on this browser. Live mode reads and writes your private Google Sheet and can display selected Google calendars. No task or calendar data is published to GitHub.</p>
 <label>Google OAuth web client ID<input name="client" placeholder="…apps.googleusercontent.com" autocomplete="off"></label>
 <label>Private spreadsheet ID or URL<input name="sheet" autocomplete="off"></label>

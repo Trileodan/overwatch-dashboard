@@ -59,3 +59,11 @@
 #oneOffPlan{display:grid;gap:8px}#repeatFields{margin:0;min-width:0;border:1px solid var(--line);border-radius:9px;padding:8px;font-size:.84rem}#repeatFields legend{font-weight:750}#repeatFields .subtle{margin-top:6px}#repeatDays{display:flex;gap:4px;flex-wrap:wrap;margin-bottom:8px}
 #repeatDays .repeat-day{display:flex;min-height:36px;gap:3px;align-items:center;padding:3px 6px;border:1px solid var(--line);border-radius:6px;background:#f5f2fe}.repeat-day input{margin:0;accent-color:#5d46cf}
 .owner-tag{color:#794c23;background:#ffe6c9}.repeat-tag{color:#453478;background:#ece6fa}
+
+.project{background:var(--tint);border-color:color-mix(in srgb,var(--area) 20%,white)}.project:hover{background:color-mix(in srgb,var(--area) 15%,var(--tint))}
+.personal-habits{margin-bottom:6px;color:var(--personal);background:var(--personal-bg);min-height:42px}
+.habit-week-nav{padding:12px 14px;display:flex;align-items:center;justify-content:space-between;gap:10px;text-align:center;border-bottom:1px solid var(--line)}.habit-week-nav .quiet{min-width:40px;min-height:40px;padding:5px;font-size:1.25rem;background:#f6f2fc;border-color:#e8ddf0}.habit-range{min-width:0}.habit-range h2{font-size:1.04rem}.habit-range span{font-size:.8rem;color:var(--soft)}
+.habit-total{padding:15px 15px 0;display:grid;gap:2px}.habit-total strong{color:var(--personal);font-size:2rem;letter-spacing:-.04em}.habit-total span{font-size:.78rem;color:var(--soft)}
+.habit-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;padding:14px}.habit-card{min-width:0;display:grid;gap:4px;padding:10px;background:#fcf1f7;border:1px solid #efdae7;border-radius:10px;overflow-wrap:anywhere}.habit-card span{color:var(--soft);font-size:.8rem}.habit-card strong{color:#6e2d51;font-size:1.05rem}.habit-presets{display:flex;gap:6px;flex-wrap:wrap}.habit-presets button{min-height:36px}.habit-remove{color:var(--danger);margin-right:auto}
+@media(max-width:650px){.habit-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:390px){footer .quiet{padding-inline:7px}}

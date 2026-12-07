@@ -128,6 +128,29 @@ const OW = (() => {
     if(!area||urgency(a)===5)return compare(a,b);
     return Number(b.area===area)-Number(a.area===area)||compare(a,b);
   }
+  function compareToday(a,b,area){
+    const urgent=Number(urgency(b)===5)-Number(urgency(a)===5);
+    return urgent||Number(!!b.repeat)-Number(!!a.repeat)||compareForPeriod(a,b,area);
+  }
+  const HABIT_ID='overwatch-habit-';
+  function addDays(day,n){return new Date(Date.parse(day)+n*864e5).toISOString().slice(0,10);}
+  function weekStart(day){return addDays(day,-((dayIndex(day)+6)%7));}
+  function habitEntry(value){
+    if(!value||typeof value.activity!=='string'||!validDate(value.day)||!Number.isInteger(value.minutes)||value.minutes<1||value.minutes>1440)return null;
+    const activity=value.activity.trim().replace(/\s+/g,' ').slice(0,42);
+    return activity?{activity,day:value.day,minutes:value.minutes}:null;
+  }
+  function habits(rows){
+    const log=new Map(), seen=new Set();
+    for(const [op,id,at,data] of rows.slice(1)){
+      if(!keyRE.test(op||'')||!keyRE.test(id||'')||!id.startsWith(HABIT_ID)||seen.has(op))continue;
+      let raw;try{raw=JSON.parse(data);}catch{continue;}
+      if(raw?.habitDeleted===true)log.delete(id);
+      else {const entry=habitEntry(raw?.habit);if(!entry)continue;log.set(id,{...entry,id,at});}
+      seen.add(op);
+    }
+    return [...log.values()].sort((a,b)=>b.day.localeCompare(a.day)||String(b.at).localeCompare(String(a.at))||a.id.localeCompare(b.id));
+  }
   function isToday(t,today=dateKey()){
     return t.kind!=='project'&&t.status==='open'&&(t.repeat?repeatDay(t.repeat,today)&&!t.repeatDone?.[today]:t.plan===today);
   }
@@ -152,6 +175,6 @@ const OW = (() => {
   function patchFor(old,desired) {
     const patch=clean(desired);return Object.fromEntries(Object.entries(patch).filter(([k,v])=>!old||(k==='repeat'?JSON.stringify(old.repeat??null)!==JSON.stringify(v):old[k]!==v)));
   }
-  return {HEADER,AREAS,STATUSES,PRIORITIES,TZ,dateKey,validDate,clean,fold,urgency,compare,isToday,archived,minuteOfDay,startOfDay,patchFor,BLOCK_ID,dayIndex,cleanBlocks,schedule,activeArea,compareForPeriod,PEOPLE_ID,DEFAULT_PEOPLE,cleanPerson,people,repeatRule,repeatDay,nextRepeat,archiveRows};
+  return {HEADER,AREAS,STATUSES,PRIORITIES,TZ,dateKey,validDate,clean,fold,urgency,compare,isToday,archived,minuteOfDay,startOfDay,patchFor,BLOCK_ID,dayIndex,cleanBlocks,schedule,activeArea,compareForPeriod,PEOPLE_ID,DEFAULT_PEOPLE,cleanPerson,people,repeatRule,repeatDay,nextRepeat,archiveRows,compareToday,habits,HABIT_ID,habitEntry,addDays,weekStart};
 })();
 if(typeof module!=='undefined') module.exports=OW;

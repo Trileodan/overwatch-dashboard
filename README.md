@@ -1,7 +1,7 @@
 # overwatch-dashboard
 Organisation Planner
 
-# Overwatch dashboard v10
+# Overwatch dashboard v11
 
 - **Today:** a midnight-to-23:59 timeline with a live UK-time marker. Timed
   events are coloured markers; all-day events sit above the timeline. Hover,
@@ -67,6 +67,15 @@ week of that start date (Monday–Sunday). Repeat jobs surface on Today on
 their due days. One tap completes just that occurrence; it goes into Archive
 and the job returns on its next date. Missed occurrences don’t pile up.
 Manage jobs between occurrences under **Settings → Recurring tasks**.
+
+## Habits
+
+Open **Habits** from Personal or the dashboard footer. Log minutes by
+activity and date, then see your totals by UK week (Monday–Sunday). Gaming,
+TV, Gym and Exercise are starting labels; choose **New activity** for your
+own. You can browse previous weeks and edit or remove entries. Entries sync
+privately and don't appear on your task list. Habit tracking is manual and
+doesn't add goals or reminders.
 
 ## Shared list and autosave
 

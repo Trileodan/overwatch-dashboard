@@ -327,8 +327,8 @@ function quickNext(step){
 }
 function quickChoices(choices,handler,grid=''){
   const list=elm('div','quick-choices '+grid);
-  for(const [value,text,selected] of choices){
-    const button=btn('muted-button quick-choice',text,()=>{if(!quickSaving)handler(value);});
+  for(const [value,text,selected,tone] of choices){
+    const button=btn('muted-button quick-choice'+(tone?' '+tone:''),text,()=>{if(!quickSaving)handler(value);});
     if(selected)button.classList.add('quick-selected');
     list.append(button);
   }
@@ -396,11 +396,11 @@ function drawQuick(focus=true){
     f.addEventListener('submit',e=>{e.preventDefault();d.title=title.value.trim();if(!d.title){title.focus();$('#quickError').textContent='Give the task a title.';return;}d.notes=notes.value;d.due=due.value;document.activeElement?.blur();quickNext('profile');});
     quickBody.append(f);
   }else if(s==='profile'){
-    quickChoices(OW.AREAS.map(a=>[a,label(a),d.area===a||(!d.area&&d.baseView===a)]),a=>{if(d.area!==a)d.project=d.baseView===a?d.baseProject:'';d.area=a;quickNext('project');});
+    quickChoices(OW.AREAS.map(a=>[a,label(a),d.area===a||(!d.area&&d.baseView===a),'quick-profile-'+a]),a=>{if(d.area!==a)d.project=d.baseView===a?d.baseProject:'';d.area=a;quickNext('project');});
   }else if(s==='project'){
     quickChoices([...projectList(d.area).map(p=>[p.id,p.title,d.project===p.id]),['','No project',false]],v=>{d.project=v;quickNext('urgency');});
   }else if(s==='urgency'){
-    quickChoices([5,4,3,2,1].map(n=>[n,String(n),d.urgency===n]),v=>{d.urgency=v;quickNext('status');},'quick-five');
+    quickChoices([1,2,3,4,5].map(n=>[n,String(n),d.urgency===n,'tag '+urgencyTone(n)]),v=>{d.urgency=v;quickNext('status');},'quick-five');
   }else if(s==='status'){
     quickChoices([['open','To do'],['waiting','Blocked'],['delegated','Delegated'],['review','To check'],['suggested','Suggestion'],['done','Completed']].map(([v,t])=>[v,t,d.status===v]),quickStatus);
   }else if(s==='person'){
@@ -775,8 +775,9 @@ function sections(){
   return n;
 }
 const urgencyNames={1:'Whenever',2:'Low',3:'Normal',4:'High',5:'Urgent'};
+function urgencyTone(u){return u===5?'urgent':u===4?'high':'low';}
 function urgencyTag(item,compact=false){
-  const u=OW.urgency(item),tag=elm('span','tag '+(u===5?'urgent':u===4?'high':'low'));
+  const u=OW.urgency(item),tag=elm('span','tag '+urgencyTone(u));
   const name='Urgency '+u+' of 5, '+urgencyNames[u];tag.setAttribute('aria-label',name);tag.title=name;
   tag.append(elm('b','',String(u)));if(!compact)tag.append(document.createTextNode(' · '+urgencyNames[u]));
   return tag;

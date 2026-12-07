@@ -1,7 +1,7 @@
 # overwatch-dashboard
 Organisation Planner
 
-# Overwatch dashboard v9
+# Overwatch dashboard v10
 
 - **Today:** a midnight-to-23:59 timeline with a live UK-time marker. Timed
   events are coloured markers; all-day events sit above the timeline. Hover,
@@ -47,12 +47,26 @@ selection and submission workflow.
 
 ## Weekly time blocks
 
-Use **Set time blocks** below the timeline. Choose a weekday, add non-overlapping
+Use **Settings → Edit time blocks**. Colours appear on the main timeline. Choose a weekday, add non-overlapping
 Work, Home and Personal blocks, and save. Blocks repeat weekly in UK time and sync
 through the same private spreadsheet. Today shows the active category; Tomorrow
 shows its schedule without changing how today's jobs are sorted. Urgency 5 always
 comes first; otherwise the current category leads, with urgency sorting each group.
 Outside a block, regular urgency order applies.
+
+## Delegation and recurring tasks
+
+Choose **Delegated** in a task, then pick the person who owns the next step.
+The list can be managed through **Edit names** or
+**Settings → Delegation names**. Removing a name doesn’t remove it from
+existing assignments. Recording delegation never messages anyone.
+
+In **Add task** or **Edit task**, choose **Repeat**, select one or more
+days, and set the start date. Every-other-week schedules use the calendar
+week of that start date (Monday–Sunday). Repeat jobs surface on Today on
+their due days. One tap completes just that occurrence; it goes into Archive
+and the job returns on its next date. Missed occurrences don’t pile up.
+Manage jobs between occurrences under **Settings → Recurring tasks**.
 
 ## Shared list and autosave
 

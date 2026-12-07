@@ -12,6 +12,41 @@ const OW = (() => {
     if (typeof x !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(x)) return false;
     const d=new Date(x+'T12:00:00Z'); return Number.isFinite(+d)&&d.toISOString().slice(0,10)===x;
   }
+  const PEOPLE_ID='overwatch-delegation-names', DEFAULT_PEOPLE=[];
+  function cleanPerson(value){
+    return typeof value==='string'?value.trim().replace(/\s+/g,' ').slice(0,50):'';
+  }
+  function people(rows){
+    let names=[...DEFAULT_PEOPLE];const seen=new Set();
+    for(const [op,id,,value] of rows.slice(1)){
+      if(id!==PEOPLE_ID||seen.has(op))continue;
+      let list;try{list=JSON.parse(value).names;}catch{continue;}
+      if(!Array.isArray(list)||list.length>40||!list.every(x=>typeof x==='string'&&cleanPerson(x)))continue;
+      names=[...new Map(list.map(cleanPerson).map(n=>[n.toLowerCase(),n])).values()];seen.add(op);
+    }
+    return names;
+  }
+  function repeatRule(input){
+    if(!input||![1,2].includes(input.weeks)||!validDate(input.start)||!Array.isArray(input.days)||!input.days.length||input.days.length>7||!input.days.every(d=>Number.isInteger(d)&&d>=0&&d<=6))return null;
+    return {weeks:input.weeks,days:[...new Set(input.days)].sort((a,b)=>a-b),start:input.start};
+  }
+  function repeatDay(rule,day){
+    if(!rule||day<rule.start||!rule.days.includes(dayIndex(day)))return false;
+    const fromMonday=(dayIndex(rule.start)+6)%7;
+    return Math.floor(((Date.parse(day)-Date.parse(rule.start))/864e5+fromMonday)/7)%rule.weeks===0;
+  }
+  function nextRepeat(t,from=dateKey()){
+    const rule=t.repeat;if(!rule)return '';
+    const stamp=Date.parse(rule.start>from?rule.start:from);
+    for(let i=0;i<400;i++){
+      const day=new Date(stamp+i*864e5).toISOString().slice(0,10);
+      if(repeatDay(rule,day)&&!t.repeatDone?.[day])return day;
+    }
+    return '';
+  }
+  function archiveRows(all,today=dateKey()){
+    return all.flatMap(t=>[...(archived(t,today)?[t]:[]),...Object.keys(t.repeatDone||{}).filter(d=>t.repeatDone[d]).map(d=>({...t,status:'done',doneOn:d,occurrence:d})).filter(entry=>archived(entry,today))]);
+  }
   function clean(input) {
     if (!input || typeof input !== 'object' || Array.isArray(input)) return {};
     const out=Object.create(null);
@@ -24,6 +59,13 @@ const OW = (() => {
     if (input.kind==='project'||input.kind==='task') out.kind=input.kind;
     if (input.project===''||keyRE.test(input.project||'')&&typeof input.project==='string') out.project=input.project;
     if (validDate(input.plan)||input.plan==='') out.plan=input.plan;
+    if(typeof input.assignee==='string')out.assignee=cleanPerson(input.assignee);
+    if(input.repeat===null)out.repeat=null;
+    else if(has(input,'repeat')){const rule=repeatRule(input.repeat);if(rule)out.repeat=rule;}
+    if(input.repeatDone&&typeof input.repeatDone==='object'&&!Array.isArray(input.repeatDone)){
+      const history=Object.fromEntries(Object.entries(input.repeatDone).slice(0,400).filter(([d,b])=>validDate(d)&&typeof b==='boolean'));
+      if(Object.keys(history).length)out.repeatDone=history;
+    }
     if (typeof input.notes==='string') out.notes=input.notes.trim().slice(0,1400);
     if (REOPEN.includes(input.doneFrom)||input.doneFrom==='') out.doneFrom=input.doneFrom;
     if (validDate(input.doneOn)||input.doneOn==='') out.doneOn=input.doneOn;
@@ -39,6 +81,10 @@ const OW = (() => {
       const previous=tasks.get(id);
       if (!previous && (!patch.title || !patch.area)) continue;
       const task={kind:'task',status:'open',priority:'normal',plan:'',project:'',due:'',notes:'',doneOn:'',...previous,...patch,id,updated:at||''};
+      if(patch.repeatDone){
+        task.repeatDone={...previous?.repeatDone};
+        for(const [d,done] of Object.entries(patch.repeatDone)){if(done)task.repeatDone[d]=true;else delete task.repeatDone[d];}
+      }
       if (previous&&patch.kind&&previous.kind!==patch.kind) continue;
       if (patch.status && patch.status!=='done') {task.doneOn='';task.doneFrom='';}
       if (patch.status==='done'&&!has(patch,'doneOn')) {
@@ -83,7 +129,7 @@ const OW = (() => {
     return Number(b.area===area)-Number(a.area===area)||compare(a,b);
   }
   function isToday(t,today=dateKey()){
-    return t.kind!=='project'&&t.status==='open'&&t.plan===today;
+    return t.kind!=='project'&&t.status==='open'&&(t.repeat?repeatDay(t.repeat,today)&&!t.repeatDone?.[today]:t.plan===today);
   }
   function archived(t,today=dateKey()){
     const days=(Date.parse(today)-Date.parse(t.doneOn))/864e5;
@@ -104,8 +150,8 @@ const OW = (() => {
     return new Date(time);
   }
   function patchFor(old,desired) {
-    const patch=clean(desired);return Object.fromEntries(Object.entries(patch).filter(([k,v])=>!old||old[k]!==v));
+    const patch=clean(desired);return Object.fromEntries(Object.entries(patch).filter(([k,v])=>!old||(k==='repeat'?JSON.stringify(old.repeat??null)!==JSON.stringify(v):old[k]!==v)));
   }
-  return {HEADER,AREAS,STATUSES,PRIORITIES,TZ,dateKey,validDate,clean,fold,urgency,compare,isToday,archived,minuteOfDay,startOfDay,patchFor,BLOCK_ID,dayIndex,cleanBlocks,schedule,activeArea,compareForPeriod};
+  return {HEADER,AREAS,STATUSES,PRIORITIES,TZ,dateKey,validDate,clean,fold,urgency,compare,isToday,archived,minuteOfDay,startOfDay,patchFor,BLOCK_ID,dayIndex,cleanBlocks,schedule,activeArea,compareForPeriod,PEOPLE_ID,DEFAULT_PEOPLE,cleanPerson,people,repeatRule,repeatDay,nextRepeat,archiveRows};
 })();
 if(typeof module!=='undefined') module.exports=OW;

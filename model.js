@@ -27,11 +27,21 @@ const OW = (() => {
     return names;
   }
   function repeatRule(input){
-    if(!input||![1,2].includes(input.weeks)||!validDate(input.start)||!Array.isArray(input.days)||!input.days.length||input.days.length>7||!input.days.every(d=>Number.isInteger(d)&&d>=0&&d<=6))return null;
+    if(!input||!validDate(input.start))return null;
+    if(['daily','monthly','annual'].includes(input.frequency))return {frequency:input.frequency,start:input.start};
+    if(![1,2].includes(input.weeks)||!Array.isArray(input.days)||!input.days.length||input.days.length>7||!input.days.every(d=>Number.isInteger(d)&&d>=0&&d<=6))return null;
     return {weeks:input.weeks,days:[...new Set(input.days)].sort((a,b)=>a-b),start:input.start};
   }
   function repeatDay(rule,day){
-    if(!rule||day<rule.start||!rule.days.includes(dayIndex(day)))return false;
+    if(!rule||!validDate(day)||day<rule.start)return false;
+    if(rule.frequency==='daily')return true;
+    if(rule.frequency==='monthly'||rule.frequency==='annual'){
+      if(rule.frequency==='annual'&&day.slice(5,7)!==rule.start.slice(5,7))return false;
+      const last=new Date(day.slice(0,8)+'01T12:00:00Z');
+      last.setUTCMonth(last.getUTCMonth()+1,0);
+      return Number(day.slice(8))===Math.min(Number(rule.start.slice(8)),last.getUTCDate());
+    }
+    if(!rule.days?.includes(dayIndex(day)))return false;
     const fromMonday=(dayIndex(rule.start)+6)%7;
     return Math.floor(((Date.parse(day)-Date.parse(rule.start))/864e5+fromMonday)/7)%rule.weeks===0;
   }

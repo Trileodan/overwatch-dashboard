@@ -298,6 +298,8 @@ function showStatusFields(focus=false){
 function showRepeatFields(){
   const repeating=!!form.elements.frequency.value;
   $('#repeatFields').hidden=!repeating;$('#oneOffPlan').hidden=repeating;
+  const anchored=['daily','monthly','annual'].includes(form.elements.frequency.value);
+  $('#repeatDays').hidden=anchored;$('#repeatDaysHelp').hidden=anchored;$('#repeatLegend').textContent=anchored?'Repeat schedule':'On these days';
   const option=form.elements.status.querySelector('[value=done]');
   option.disabled=repeating;
   if(repeating&&form.elements.status.value==='done')form.elements.status.value='open';
@@ -311,7 +313,132 @@ form.elements.plan.addEventListener('change',()=>{
     form.elements.addToday.checked=true;form.elements.plan.value='';form.elements.plan.disabled=true;
   }
 });
+const quick=$('#quickTask'), quickBody=$('#quickBody'), quickTitle=$('#quickTitle'), quickBack=$('#quickBack'), quickProgress=$('#quickProgress');
+let quickDraft=null, quickStack=[], quickStep='', quickSaving=false, quickMonth='';
+function openQuickTask(){
+  if(!writable())return;
+  const {view,id}=route();
+  quickDraft={id:crypto.randomUUID(),baseView:view,baseProject:id,title:'',notes:'',due:'',area:'',project:'',urgency:3,status:'open',assignee:'',plan:'',freq:'',days:[],repeatStart:OW.dateKey()};
+  quickStack=[];quickMonth='';quickStep='details';drawQuick(false);quick.showModal();$('#quickTaskName').focus();
+}
+function quickNext(step){
+  quickStack.push(quickStep);quickStep=step;quickMonth='';
+  drawQuick();
+}
+function quickChoices(choices,handler,grid=''){
+  const list=elm('div','quick-choices '+grid);
+  for(const [value,text,selected] of choices){
+    const button=btn('muted-button quick-choice',text,()=>{if(!quickSaving)handler(value);});
+    if(selected)button.classList.add('quick-selected');
+    list.append(button);
+  }
+  quickBody.append(list);
+}
+function quickHelp(text){quickBody.append(elm('p','subtle',text));}
+function quickDate(value,select,{min='',caption='Pick a day'}={}){
+  let current=quickMonth||((OW.validDate(value)?value:OW.dateKey()).slice(0,7)+'-01');
+  const month=root=>new Date(root+'T12:00:00Z'), d=month(current);
+  const m=d.getUTCMonth();
+  const move=delta=>{const a=month(current);a.setUTCMonth(m+delta);quickMonth=a.toISOString().slice(0,10);drawQuick(false);$('#quickMonth').focus();};
+  const head=elm('div','quick-month'), monthTitle=elm('strong','',FMT({month:'long',year:'numeric'}).format(d));
+  monthTitle.id='quickMonth';monthTitle.tabIndex=-1;
+  const prev=btn('quiet','‹',()=>move(-1)),next=btn('quiet','›',()=>move(1));
+  prev.setAttribute('aria-label','Previous month');next.setAttribute('aria-label','Next month');
+  if(min)prev.disabled=current.slice(0,7)<=min.slice(0,7);
+  head.append(prev,monthTitle,next);quickBody.append(head);
+  const dateGrid=elm('div','quick-calendar');dateGrid.setAttribute('aria-label',caption);
+  for(const short of ['M','T','W','T','F','S','S'])dateGrid.append(elm('span','quick-day-label',short));
+  for(let i=0;i<(d.getUTCDay()+6)%7;i++)dateGrid.append(elm('span'));
+  const last=month(current);last.setUTCMonth(m+1,0);
+  for(let i=1;i<=last.getUTCDate();i++){
+    const key=current.slice(0,8)+String(i).padStart(2,'0');
+    const b=btn('muted-button quick-day',String(i),()=>{if(!quickSaving)select(key);});
+    b.setAttribute('aria-label',FMT({weekday:'long',day:'numeric',month:'long',year:'numeric'}).format(dateAt(key)));
+    b.disabled=!!min&&key<min;
+    if(key===value)b.classList.add('quick-selected');
+    if(key===OW.dateKey())b.setAttribute('aria-current','date');
+    dateGrid.append(b);
+  }
+  quickBody.append(dateGrid);
+}
+function quickStatus(state){
+  quickDraft.status=state;
+  if(state==='delegated')quickNext('person');
+  else if(state==='done')quickNext('finishDone');
+  else quickNext('repeat');
+}
+async function finishQuick(){
+  const d=quickDraft;if(!d||quickSaving)return;
+  const repeat=d.freq&&OW.repeatRule({weeks:Number(d.freq),frequency:d.freq,days:d.days,start:d.repeatStart});
+  if(d.freq&&!repeat){$('#quickError').textContent='Choose a repeat day.';return;}
+  const patch=OW.clean({title:d.title,notes:d.notes,due:d.due,area:d.area,project:d.project,urgency:d.urgency,status:d.status,assignee:d.status==='delegated'?d.assignee:'',plan:repeat?'':d.plan,...(repeat?{repeat}:{}),...(d.status==='done'?{doneOn:OW.dateKey(),doneFrom:'open'}:{})});
+  if(d.project&&!projectList(d.area).some(p=>p.id===d.project)){d.project='';quickNext('project');$('#quickError').textContent='That project is no longer available.';return;}
+  quickSaving=true;
+  const error=$('#quickError');
+  try{
+    const ok=await save([{id:d.id,patch}],msg=>error.textContent=msg,'Task added.');
+    if(ok){quick.close();quickDraft=null;if(mode==='live')void refresh(false);}
+  }catch{error.textContent='Couldn’t save the task. Try again.';}
+  finally{quickSaving=false;}
+}
+function drawQuick(focus=true){
+  const d=quickDraft,s=quickStep;quickBody.replaceChildren();$('#quickError').textContent='';
+  const names={details:'Add task',profile:'Profile',project:'Project',urgency:'Urgency',status:'Status',person:'Delegated to',repeat:'Repeat?',frequency:'How often?',repeatDays:'Which days?',repeatStart:'First date',today:'Add to today’s to-do list?',plan:'Plan for a specific day?',planDate:'Pick a day',finishDone:'Add as completed?'};
+  quickTitle.textContent=names[s];quickProgress.textContent=s==='details'?'':d.title;
+  quickBack.hidden=s==='details';
+  if(s==='details'){
+    const f=elm('form','quick-details');
+    const field=(labelText,tag,name,value,type)=>{const l=elm('label','',labelText),el=elm(tag);el.name=name;el.value=value;if(type){el.type=type;el.value=value;}l.append(el);f.append(l);return el;};
+    const title=field('Task title','input','title',d.title,'text');title.id='quickTaskName';title.required=true;title.maxLength=180;title.enterKeyHint='next';
+    const notes=field('Notes (optional)','textarea','notes',d.notes);notes.maxLength=1400;notes.rows=3;
+    const due=field('Deadline (optional)','input','due',d.due,'date');
+    const next=elm('button','primary quick-continue','Continue');next.type='submit';f.append(next);
+    f.addEventListener('submit',e=>{e.preventDefault();d.title=title.value.trim();if(!d.title){title.focus();$('#quickError').textContent='Give the task a title.';return;}d.notes=notes.value;d.due=due.value;document.activeElement?.blur();quickNext('profile');});
+    quickBody.append(f);
+  }else if(s==='profile'){
+    quickChoices(OW.AREAS.map(a=>[a,label(a),d.area===a||(!d.area&&d.baseView===a)]),a=>{if(d.area!==a)d.project=d.baseView===a?d.baseProject:'';d.area=a;quickNext('project');});
+  }else if(s==='project'){
+    quickChoices([...projectList(d.area).map(p=>[p.id,p.title,d.project===p.id]),['','No project',false]],v=>{d.project=v;quickNext('urgency');});
+  }else if(s==='urgency'){
+    quickChoices([5,4,3,2,1].map(n=>[n,String(n),d.urgency===n]),v=>{d.urgency=v;quickNext('status');},'quick-five');
+  }else if(s==='status'){
+    quickChoices([['open','To do'],['waiting','Blocked'],['delegated','Delegated'],['review','To check'],['suggested','Suggestion'],['done','Completed']].map(([v,t])=>[v,t,d.status===v]),quickStatus);
+  }else if(s==='person'){
+    if(!peopleNames.length)quickHelp('No names saved. You can add names in Settings → Delegation names, or assign someone later.');
+    quickChoices([...peopleNames.map(n=>[n,n,d.assignee===n]),['','Assign later',false]],n=>{d.assignee=n;quickNext('repeat');});
+  }else if(s==='repeat'){
+    quickChoices([[true,'Yes'],[false,'No']],yes=>{if(!yes){d.freq='';d.plan='';}quickNext(yes?'frequency':'today');});
+  }else if(s==='frequency'){
+    quickChoices([['daily','Daily'],['1','Weekly'],['2','Every other week'],['monthly','Monthly'],['annual','Annually']].map(([v,t])=>[v,t,d.freq===v]),v=>{d.freq=v;d.plan='';quickNext(v==='1'||v==='2'?'repeatDays':'repeatStart');});
+  }else if(s==='repeatDays'){
+    const group=elm('div','quick-week');
+    for(const i of [1,2,3,4,5,6,0]){
+      const toggle=btn('muted-button quick-choice',DAYS[i].slice(0,3),()=>{d.days=d.days.includes(i)?d.days.filter(n=>n!==i):[...d.days,i];toggle.setAttribute('aria-pressed',String(d.days.includes(i)));continueButton.disabled=!d.days.length;});
+      toggle.setAttribute('aria-label',DAYS[i]);toggle.setAttribute('aria-pressed',String(d.days.includes(i)));group.append(toggle);
+    }
+    const continueButton=btn('primary quick-continue','Continue',()=>quickNext('repeatStart'));continueButton.disabled=!d.days.length;
+    quickBody.append(group,continueButton);
+  }else if(s==='repeatStart'){
+    quickHelp(d.freq==='1'||d.freq==='2'?'Choose the date to start the schedule. It will run on the weekdays you picked.':d.freq==='monthly'?'Repeats on this day each month, or the last day if the month is shorter.':d.freq==='annual'?'Repeats on this date each year. 29 February becomes 28 February in other years.':'Choose the first day. It repeats every day from then on.');
+    quickDate(d.repeatStart,key=>{d.repeatStart=key;d.plan='';void finishQuick();},{min:OW.dateKey(),caption:'First repeat date'});
+  }else if(s==='today'){
+    quickChoices([[true,'Yes · Add task'],[false,'No']],yes=>{if(yes){d.plan=OW.dateKey();void finishQuick();}else quickNext('plan');});
+  }else if(s==='plan'){
+    quickChoices([[true,'Yes · Pick a day'],[false,'No · Add task']],yes=>{if(yes)quickNext('planDate');else{d.plan='';void finishQuick();}});
+  }else if(s==='planDate'){
+    quickDate(d.plan,key=>{d.plan=key;void finishQuick();},{min:OW.dateKey(),caption:'Planned day'});
+  }else if(s==='finishDone'){
+    quickChoices([[true,'Add task']],()=>{d.plan='';d.freq='';void finishQuick();});
+  }
+  if(focus)quickTitle.focus();
+}
+quickBack.addEventListener('click',()=>{if(quickStack.length&&!quickSaving){quickStep=quickStack.pop();quickMonth='';drawQuick();}});
+$('#quickClose').addEventListener('click',()=>{if(!quickSaving)quick.close();});
+quick.addEventListener('cancel',e=>{if(quickSaving)e.preventDefault();});
+quick.addEventListener('close',()=>{if(!quick.open)quickDraft=null;});
+
 function openTask(task=null){
+  if(!task){openQuickTask();return;}
   if(!writable())return;
   const {view,id}=route();
   clearTimeout(editTimer);editBase=task;form.reset();
@@ -319,9 +446,9 @@ function openTask(task=null){
   const info={area:OW.AREAS.includes(view)?view:'work',project:id,urgency:3,status:'open',plan:'',...task};
   if(task)info.urgency=OW.urgency(task);
   for(const k of ['title','area','urgency','status','plan','due','notes'])if(info[k]!=null)form.elements[k].value=info[k];
-  form.elements.frequency.value=info.repeat?String(info.repeat.weeks):'';
+  form.elements.frequency.value=info.repeat?(info.repeat.frequency||String(info.repeat.weeks)):'';
   form.elements.repeatStart.value=info.repeat?.start||OW.dateKey();
-  for(const cb of form.querySelectorAll('[name=repeatDay]'))cb.checked=!!info.repeat?.days.includes(Number(cb.value));
+  for(const cb of form.querySelectorAll('[name=repeatDay]'))cb.checked=!!info.repeat?.days?.includes(Number(cb.value));
   ownerOptions(info.assignee||'',info.assignee||'');showRepeatFields();showStatusFields();
   form.elements.addToday.checked=info.plan===OW.dateKey();
   if(form.elements.addToday.checked)form.elements.plan.value='';
@@ -339,7 +466,7 @@ async function saveTask(close=false){
   if(desired.status!=='delegated')delete desired.assignee;
   else if(!desired.assignee&&base?.status==='delegated')delete desired.assignee;
   if(desired.frequency){
-    const rule=OW.repeatRule({weeks:Number(desired.frequency),days:new FormData(form).getAll('repeatDay').map(Number),start:desired.repeatStart});
+    const rule=OW.repeatRule({weeks:Number(desired.frequency),frequency:desired.frequency,days:new FormData(form).getAll('repeatDay').map(Number),start:desired.repeatStart});
     if(!rule){$('#formError').textContent='Choose at least one repeat day and a start date.';return false;}
     desired.repeat=rule;desired.plan='';
     if(desired.status==='done')desired.status='open';
@@ -1306,7 +1433,7 @@ function closeDialog(d){
     clearTimeout(editTimer);
     if(!form.elements.title.value.trim())form.elements.title.value=editBase.title;
     const incompleteOwner=form.elements.status.value==='delegated'&&!form.elements.assignee.value&&editBase.status!=='delegated';
-    const incompleteRule=form.elements.frequency.value&&!OW.repeatRule({weeks:Number(form.elements.frequency.value),days:new FormData(form).getAll('repeatDay').map(Number),start:form.elements.repeatStart.value});
+    const incompleteRule=form.elements.frequency.value&&!OW.repeatRule({weeks:Number(form.elements.frequency.value),frequency:form.elements.frequency.value,days:new FormData(form).getAll('repeatDay').map(Number),start:form.elements.repeatStart.value});
     if(incompleteOwner||incompleteRule){editor.close();return;}
     void saveTask(true);
   }else d.close();

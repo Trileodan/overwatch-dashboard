@@ -94,6 +94,30 @@ const OW = (() => {
     }
     return [...tasks.values()];
   }
+  function recent(rows,tasks){
+    const map=new Map(tasks.filter(t=>t.kind==='task').map(t=>[t.id,t])), history=[], seen=new Set(), last=new Map();
+    for(const [op,id,at,data] of rows.slice(1)){
+      const task=map.get(id);
+      if(!task||!keyRE.test(op||'')||seen.has(op)||!Number.isFinite(Date.parse(at)))continue;
+      let raw;try{raw=JSON.parse(data);}catch{continue;}
+      const p=clean(raw), prev=last.get(id);
+      if(!Object.keys(p).length||(!prev&&(!p.title||!p.area))||p.kind==='project')continue;
+      seen.add(op);
+      const state={status:'open',plan:'',due:'',...prev,...p};
+      last.set(id,state);
+      const fromBrief=raw.via==='brief'||(!prev&&p.status==='suggested'&&/^brief-/.test(id));
+      const via=raw.via==='app'?'Dashboard':raw.via==='chat'?'Overwatch chat':fromBrief?'Morning brief':'Overwatch log';
+      let action;
+      if(!prev)action=p.status==='suggested'?'Suggested':p.status==='review'?'Imported for review':'Added';
+      else if(p.repeatDone)action=Object.values(p.repeatDone).some(Boolean)?'Repeat completed':'Repeat completion undone';
+      else if(p.status&&p.status!==prev.status)action=p.status==='done'?'Completed':p.status==='dismissed'?'Dismissed':prev.status==='done'?'Reopened':p.status==='open'?'Kept':p.status==='waiting'?'Blocked':p.status==='delegated'?'Delegated':'Status updated';
+      else if(has(p,'plan')&&p.plan!==prev.plan)action=p.plan?'Scheduled for '+p.plan:'Removed from schedule';
+      else if(has(p,'due')&&p.due!==prev.due)action=p.due?'Deadline set to '+p.due:'Deadline removed';
+      else if(Object.keys(p).some(k=>JSON.stringify(p[k])!==JSON.stringify(prev[k])))action='Edited';
+      if(action)history.push({title:state.title,area:state.area,at,action,via,notes:fromBrief?(p.notes||''):''});
+    }
+    return history.reverse().sort((a,b)=>Date.parse(b.at)-Date.parse(a.at)).slice(0,30);
+  }
   function urgency(t){return t.urgency||(t.priority==='top'?5:3);}
   function compare(a,b) {
     return urgency(b)-urgency(a)||(a.due||'9999').localeCompare(b.due||'9999')||a.title.localeCompare(b.title,'en-GB');
@@ -175,6 +199,6 @@ const OW = (() => {
   function patchFor(old,desired) {
     const patch=clean(desired);return Object.fromEntries(Object.entries(patch).filter(([k,v])=>!old||(k==='repeat'?JSON.stringify(old.repeat??null)!==JSON.stringify(v):old[k]!==v)));
   }
-  return {HEADER,AREAS,STATUSES,PRIORITIES,TZ,dateKey,validDate,clean,fold,urgency,compare,isToday,archived,minuteOfDay,startOfDay,patchFor,BLOCK_ID,dayIndex,cleanBlocks,schedule,activeArea,compareForPeriod,PEOPLE_ID,DEFAULT_PEOPLE,cleanPerson,people,repeatRule,repeatDay,nextRepeat,archiveRows,compareToday,habits,HABIT_ID,habitEntry,addDays,weekStart};
+  return {HEADER,AREAS,STATUSES,PRIORITIES,TZ,dateKey,validDate,clean,fold,urgency,compare,isToday,archived,minuteOfDay,startOfDay,patchFor,BLOCK_ID,dayIndex,cleanBlocks,schedule,activeArea,compareForPeriod,PEOPLE_ID,DEFAULT_PEOPLE,cleanPerson,people,repeatRule,repeatDay,nextRepeat,archiveRows,compareToday,recent,habits,HABIT_ID,habitEntry,addDays,weekStart};
 })();
 if(typeof module!=='undefined') module.exports=OW;

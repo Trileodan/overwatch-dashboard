@@ -13,7 +13,7 @@ function btn(cls,txt,action){const b=elm('button',cls,txt);b.type='button';b.add
 function dateAt(d){return new Date(d+'T12:00:00Z');}
 function nextDay(day){return new Date(+dateAt(day)+864e5).toISOString().slice(0,10);}
 function label(s){return {work:'Work',home:'Home',personal:'Personal',open:'To do',waiting:'Blocked',delegated:'Delegated',review:'Needs a check',done:'Completed'}[s]||s;}
-function route(){const [raw,id]=location.hash.slice(1).split('/');const view=['today','archive','calendar','inbox','recurring','habits',...OW.AREAS].includes(raw)?raw:'today';return {view,id:OW.AREAS.includes(view)&&/^[A-Za-z0-9_-]{1,100}$/.test(id||'')?id:''};}
+function route(){const [raw,id]=location.hash.slice(1).split('/');const view=['today','archive','calendar','inbox','recurring','habits','recent',...OW.AREAS].includes(raw)?raw:'today';return {view,id:OW.AREAS.includes(view)&&/^[A-Za-z0-9_-]{1,100}$/.test(id||'')?id:''};}
 function go(view,id=''){const hash='#'+view+(id?'/'+id:'');if(location.hash!==hash)location.hash=hash;else render();}
 function projectList(area){return tasks.filter(t=>t.kind==='project'&&t.area===area&&t.status!=='dismissed').sort(OW.compare);}
 function projectsFor(area){return projectList(area);}
@@ -22,7 +22,8 @@ function jobs(){return tasks.filter(t=>t.kind!=='project');}
 let config=get(CFG,{}), mode=get(MODE,'demo')==='live'?'live':'demo', tasks=[], events=[], calendars=[], token='', deadline=0, calendarAllowed=false, loading=false, syncing=false, stale=false, seenAt=null, generation=0, selectionVersion=0, pendingRefresh=false, editBase=null, gis=null;
 const requests=new Map();
 let savedMessage='', lastSavedMs=0;
-let habitOffset=0, habitLog=[], habitEdit=null;
+let habitOffset=0, habitLog=[], habitEdit=null, recentJobs=[];
+const TIMER_KEY='ow.habit-timer.v1.';
 const HABIT_STARTERS=['Gaming','TV','Gym','Exercise'];
 let inboxCategory='all', banner='', level='', timelineOffset=0, lastRows=null, editTimer=null;
 let peopleNames=[...OW.DEFAULT_PEOPLE], week=OW.schedule([]), renderedFocus='';
@@ -38,6 +39,7 @@ function applySetupLink(){
 applySetupLink();
 const expanded=new Set(), selected=new Set(), pickedToday=new Set();let projectArea='work', projectEditId='', undoTimer=null;
 const blocksDialog=$('#blockEditor'), blockForm=$('#blockForm');
+const chatImport=$('#chatImport'), chatImportForm=$('#chatImportForm');
 const habitEditor=$('#habitEditor'), habitForm=$('#habitForm');
 const peopleEditor=$('#peopleEditor'), peopleForm=$('#peopleForm');
 const editor=$('#editor'), form=$('#taskForm'), setup=$('#setup'), setupForm=$('#setupForm'), projectEditor=$('#projectEditor'), projectForm=$('#projectForm');
@@ -169,7 +171,8 @@ function pendingRows(){
 }
 function displayRows(rows,mergePending=true){
   const all=mergePending?[...rows,...pendingRows().flatMap(p=>p.batch)]:rows;
-  tasks=OW.fold(all.filter(row=>row[1]!==CALENDAR_SNAPSHOT&&row[1]!==OW.PEOPLE_ID&&!String(row[1]).startsWith(OW.HABIT_ID)&&!String(row[1]).startsWith(OW.BLOCK_ID)));
+  const taskRows=all.filter(row=>row[1]!==CALENDAR_SNAPSHOT&&row[1]!==OW.PEOPLE_ID&&!String(row[1]).startsWith(OW.HABIT_ID)&&!String(row[1]).startsWith(OW.BLOCK_ID));
+  tasks=OW.fold(taskRows);recentJobs=OW.recent(taskRows,tasks);
   week=OW.schedule(all);
   habitLog=OW.habits(all);
   const names=OW.people(all);
@@ -204,7 +207,7 @@ async function refresh(withCalendars=true){
   if(!isLive()){if(token)sessionExpired();return;}
   if(loading){pendingRefresh=true;return;}
   const rev=generation, selection=selectionVersion;loading=true;
-  const before=JSON.stringify([tasks,events,calendarCapturedAt,week,habitLog]), previouslySeen=!!seenAt;
+  const before=JSON.stringify([tasks,events,calendarCapturedAt,week,habitLog,recentJobs]), previouslySeen=!!seenAt;
   try{
     const body=await googleRequest(rangeUrl()+'?valueRenderOption=UNFORMATTED_VALUE');
     if(rev!==generation||!isLive())return;
@@ -213,7 +216,7 @@ async function refresh(withCalendars=true){
     displayRows(rows);lastRows=rows;seenAt=new Date();stale=false;
     const pending=pendingRows().length;
     if(!config.useCalendar||!calendarAllowed){const snap=calendarSnapshot(rows);events=snap.events;calendarCapturedAt=snap.stamp;}
-    if(!previouslySeen||before!==JSON.stringify([tasks,events,calendarCapturedAt,week,habitLog])||$('#mode').textContent!=='Live')render();
+    if(!previouslySeen||before!==JSON.stringify([tasks,events,calendarCapturedAt,week,habitLog,recentJobs])||$('#mode').textContent!=='Live')render();
     if(pending){
       syncing=true;syncLabel();
       const send=async()=>{
@@ -253,17 +256,17 @@ async function refresh(withCalendars=true){
   }
 }
 function writable(){if(mode==='demo'||(seenAt&&lastRows))return true;openSetup();return false;}
-function save(changes,setError=msg=>status(msg,'error'),message='Saved.'){
+function save(changes,setError=msg=>status(msg,'error'),message='Saved.',timerOnly=false){
   if(!changes.length)return false;
   lastSavedMs=Math.max(Date.now(),lastSavedMs+1);
-  const now=new Date(lastSavedMs).toISOString(), rows=changes.map(({id,patch})=>[crypto.randomUUID(),id,now,JSON.stringify(patch)]);
+  const now=new Date(lastSavedMs).toISOString(), rows=changes.map(({id,patch})=>[crypto.randomUUID(),id,now,JSON.stringify({via:'app',...patch})]);
   if(mode==='demo'){
     const data=get(DEMO,demoData());data.push(...rows);put(DEMO,data);displayRows(data,false);status(message+' In this browser only.');render();return true;
   }
-  if(!seenAt||!lastRows){setError('Reconnect to Google before editing.');return false;}
+  if((!seenAt||!lastRows)&&!(timerOnly&&config.sheet&&changes.every(c=>c.id.startsWith(OW.HABIT_ID)))){setError('Reconnect to Google before editing.');return false;}
   const key=OUTBOX+config.sheet+'.'+rows[0][0];
   try{put(key,rows);}catch{setError('This browser couldn’t save the change. Please try again.');return false;}
-  displayRows(lastRows);savedMessage=message;
+  if(lastRows)displayRows(lastRows);savedMessage=message;
   status(isLive()?'Saved on this device. Syncing…':'Saved on this device. Reconnect to sync.');
   render();return true;
 }
@@ -757,10 +760,42 @@ function suggestionReview(candidates,today){
   }
   return n;
 }
+let importSignature='';
+function openChatImport(){
+  if(!writable())return;
+  chatImportForm.reset();importSignature='';$('#chatImportPreview').hidden=true;$('#chatImportError').textContent='';$('#chatImportSubmit').textContent='Preview jobs';chatImport.showModal();
+}
+chatImportForm.addEventListener('input',()=>{
+  importSignature='';$('#chatImportPreview').hidden=true;$('#chatImportError').textContent='';$('#chatImportSubmit').textContent='Preview jobs';
+});
+chatImportForm.addEventListener('submit',e=>{
+  e.preventDefault();
+  const f=chatImportForm.elements, area=f.area.value;
+  if(!OW.AREAS.includes(area))return;
+  const norm=t=>t.trim().replace(/\s+/g,' ').toLowerCase(), seen=new Set(jobs().filter(t=>t.area===area).map(t=>norm(t.title)));
+  const titles=[];let duplicates=0;
+  for(const row of f.jobs.value.split(/\r?\n/)){
+    const title=row.trim().replace(/^(?:[-*•]\s+|\d+[.)]\s+)(?:\[[ xX]\]\s*)?/,'').trim();
+    if(!title)continue;
+    if(title.length>180||titles.length>=20){$('#chatImportError').textContent='Use up to 20 jobs, no more than 180 characters each.';return;}
+    if(seen.has(norm(title))){duplicates++;continue;}
+    seen.add(norm(title));titles.push(title);
+  }
+  if(!titles.length){$('#chatImportError').textContent=duplicates?'Those jobs already have a record in this section.':'Paste at least one job.';return;}
+  const signature=JSON.stringify([area,titles]);
+  if(importSignature!==signature){
+    importSignature=signature;const list=$('#chatImportPreview');list.replaceChildren(...titles.map(t=>elm('li','',t)));list.hidden=false;
+    $('#chatImportError').textContent=duplicates?duplicates+' duplicate '+(duplicates===1?'skipped.':'lines skipped.'):'';
+    $('#chatImportSubmit').textContent='Send '+titles.length+' to inbox';return;
+  }
+  if(save(titles.map(title=>({id:crypto.randomUUID(),patch:{title,area,status:'suggested',urgency:3,notes:'Pasted from Overwatch chat for you to review.',via:'chat'}})),m=>$('#chatImportError').textContent=m,'Added to the Task inbox.')){
+    chatImport.close();if(mode==='live'&&isLive())void refresh(false);
+  }
+});
 function inboxView(all,today){
   const newJobs=all.filter(t=>t.status==='suggested').sort(OW.compare), older=all.filter(t=>t.status==='review').sort(OW.compare);
   const root=elm('div','inbox-content');
-  root.append(header('','Task inbox'),suggestionReview(newJobs,today));
+  root.append(header('','Task inbox','today','← Today',btn('muted-button','Recent changes',()=>go('recent'))),btn('quiet inbox-import','Paste jobs from chat',openChatImport),elm('p','subtle inbox-intro','Brief suggestions stay here until you keep them or add them to Today.'),suggestionReview(newJobs,today));
   const matched=older.filter(t=>inboxCategory==='all'||t.area===inboxCategory);
   const section=list('Older jobs to check',matched,{today,scope:'inbox',historical:true,empty:older.length?'None in this section.':'No older jobs to check.'});
   const head=section.querySelector('.list-head');
@@ -837,6 +872,88 @@ $('#removeHabit').addEventListener('click',()=>{
     offerUndo('Time entry removed.',()=>saveHabit(entry.id,{habit:OW.habitEntry(entry)},'Time entry restored.'));
   }
 });
+function timerKey(){return TIMER_KEY+(mode==='demo'?'demo':'sheet.'+config.sheet);}
+function runningTimer(){
+  const saved=get(timerKey(),null);
+  return saved&&typeof saved.activity==='string'&&Number.isFinite(saved.start)&&saved.start>0?saved:null;
+}
+function storeTimer(value){
+  try{put(timerKey(),value);return true;}
+  catch{status('This browser couldn’t update the timer. Try again.','error');return false;}
+}
+function elapsedTimer(t){
+  const seconds=Math.floor(Math.max(0,Date.now()-t.start)/1000);
+  return [Math.floor(seconds/3600),Math.floor(seconds/60)%60,seconds%60].map(n=>String(n).padStart(2,'0')).join(':');
+}
+function updateHabitClock(){
+  const timer=runningTimer(), el=$('[data-habit-elapsed]');
+  if(timer&&el)el.textContent=elapsedTimer(timer);
+}
+function touchHabit(name,shownRunning=false){
+  const current=runningTimer();
+  if(current){
+    if(!shownRunning||current.activity!==name)return;
+    const started=OW.dateKey(new Date(current.start)), ended=OW.dateKey();
+    const habit=OW.habitEntry({activity:current.activity,day:started>ended?ended:started,minutes:Math.max(1,Math.min(1440,Math.round((Date.now()-current.start)/60000)))});
+    if(!habit||!storeTimer(null))return;
+    const id=OW.HABIT_ID+crypto.randomUUID();
+    if(!save([{id,patch:{habit}}],undefined,'Time logged.',true)){storeTimer(current);render();return;}
+    const currentWeek=OW.weekStart(OW.dateKey()), loggedWeek=OW.weekStart(habit.day);
+    habitOffset=(Date.parse(loggedWeek)-Date.parse(currentWeek))/(7*864e5);
+    render();
+    offerUndo('Time logged.',()=>{
+      if(runningTimer()){status('Cancel or stop the current timer before undoing.','error');return false;}
+      if(!storeTimer(current))return false;
+      if(save([{id,patch:{habitDeleted:true}}],undefined,'Time log undone. Timer resumed.',true))return true;
+      storeTimer(null);render();return false;
+    });
+    if(mode==='live'&&isLive())void refresh(false);
+    return;
+  }
+  if(shownRunning||!writable())return;
+  if(storeTimer({activity:name,start:Date.now()})){clearUndo();render();$('.habit-card.running')?.focus();}
+}
+function cancelHabit(current){
+  const value=runningTimer();if(!value||value.start!==current.start||value.activity!==current.activity||!storeTimer(null))return;
+  render();
+  offerUndo('Timer cancelled. No time logged.',()=>{
+    if(runningTimer()){status('Cancel or stop the current timer before undoing.','error');return false;}
+    if(!storeTimer(current))return false;
+    render();return true;
+  });
+}
+function timerCards(today,entries,locked=false){
+  const current=runningTimer(), names=locked?(current?[current.activity]:[]):habitNames();
+  const groups=new Map(names.map(n=>[n.toLowerCase(),{name:n,minutes:0}]));
+  if(current&&!groups.has(current.activity.toLowerCase()))groups.set(current.activity.toLowerCase(),{name:current.activity,minutes:0});
+  for(const entry of entries){const g=groups.get(entry.activity.toLowerCase());if(g)g.minutes+=entry.minutes;}
+  const wrap=elm('div','habit-timer-wrap'),grid=elm('div','habit-grid');
+  wrap.append(elm('p','subtle habit-timer-help',current?'Tap again to stop and log.':'Tap an activity to start a timer.'));
+  for(const {name,minutes} of groups.values()){
+    const active=current?.activity===name;
+    const card=btn('habit-card'+(active?' running':''),'',()=>touchHabit(name,active));
+    card.disabled=!!current&&!active;card.setAttribute('aria-label',(active?'Stop and log ':'Start ')+name+' timer');
+    const duration=elm('strong','',active?elapsedTimer(current):minutesLabel(minutes));
+    if(active)duration.dataset.habitElapsed='';
+    card.append(elm('span','',name),duration);grid.append(card);
+  }
+  wrap.append(grid);
+  if(current)wrap.append(btn('quiet habit-cancel','Cancel timer',()=>cancelHabit(current)));
+  return wrap;
+}
+function recentView(){
+  const root=elm('div','inbox-content'),box=elm('section','list');
+  root.append(header('','Recent changes','inbox','← Task inbox'),box);
+  if(!recentJobs.length)box.append(elm('p','empty','No task changes recorded yet.'));
+  for(const event of recentJobs){
+    const row=elm('div','row '+event.area),body=elm('div','row-body'),d=new Date(event.at);
+    body.append(elm('strong','',event.title),elm('div','row-meta',event.action+' · '+event.via+' · '+detailDate.format(d)+' '+clock.format(d)));
+    const source=sourceFrom(event.notes);
+    if(source){const a=elm('a','task-source','View source');a.href=source.url;a.target='_blank';a.rel='noopener noreferrer';body.append(a);}
+    row.append(body);box.append(row);
+  }
+  return root;
+}
 function habitsView(today){
   const {start,end}=periodForHabits(today), entries=habitLog.filter(x=>start<=x.day&&x.day<=end);
   const total=entries.reduce((n,e)=>n+e.minutes,0), root=elm('div','habits-content');
@@ -848,13 +965,7 @@ function habitsView(today){
   nav.append(earlier,range,later);
   const totals=elm('div','habit-total');totals.append(elm('strong','',minutesLabel(total)),elm('span','','Total time logged'));
   box.append(nav,totals);
-  const groups=new Map(habitNames().slice(0,4).map(n=>[n.toLowerCase(),{name:n,minutes:0}]));
-  for(const entry of entries){const key=entry.activity.toLowerCase(), g=groups.get(key)||{name:entry.activity,minutes:0};g.minutes+=entry.minutes;groups.set(key,g);}
-  const grid=elm('div','habit-grid');
-  for(const {name,minutes} of groups.values()){
-    const card=elm('div','habit-card');card.append(elm('span','',name),elm('strong','',minutesLabel(minutes)));grid.append(card);
-  }
-  box.append(grid);root.append(box);
+  box.append(timerCards(today,entries));root.append(box);
   const log=elm('section','list'), heading=elm('div','list-head');heading.append(elm('h2','','Time entries'));log.append(heading);
   if(!entries.length)log.append(elm('p','empty','No time logged for this week.'));
   for(const entry of entries){
@@ -869,10 +980,12 @@ function render(){
   const {view,id}=route(),today=OW.dateKey(),root=$('#views');renderedDay=today;renderedFocus=OW.activeArea(week[OW.dayIndex(today)],new Date());root.replaceChildren();
   const isConnected=!!isLive();
   $('#mode').textContent=mode==='demo'?'Demo':isConnected?(seenAt?(stale?'Sync paused':'Live'):'Connecting'):seenAt?'Sync paused':'Locked';
-  syncLabel();$('#refresh').hidden=mode==='demo';$('#archive').hidden=view==='archive';$('#calendar').hidden=view==='calendar';$('#habits').hidden=view==='habits'||(mode==='live'&&!seenAt);
+  syncLabel();$('#refresh').hidden=mode==='demo';$('#archive').hidden=view==='archive';$('#calendar').hidden=view==='calendar';$('#habits').hidden=view==='habits'||(mode==='live'&&!seenAt&&!runningTimer());
   $('#reconnect').hidden=mode!=='live'||isConnected||!seenAt;
   $('#mode').hidden=!$('#reconnect').hidden;
   if(mode==='live'&&!seenAt){
+    if(runningTimer()&&view==='habits')root.append(header('personal','Habits','today','← Today'),timerCards(today,[],true));
+    if(runningTimer()&&view!=='habits')root.append(btn('muted-button','Habit timer running',openHabits));
     root.append(header('','Overwatch'),list(isLive()?'Waiting for sync':'Private dashboard',[],{empty:isLive()?'Check your TaskLog or refresh.':'Sign in to view your list.',button:btn('primary',config.client&&config.sheet?'Connect to Google':'Settings',connectSaved)}));return;
   }
   const add=btn('primary','＋ Add task',()=>openTask(null));
@@ -885,6 +998,7 @@ function render(){
     root.append(dayTimeline(timelineOffset?nextDay(today):today,!!timelineOffset),actions,sections(),list('To do today',all.filter(t=>OW.isToday(t,today)).sort((a,b)=>OW.compareToday(a,b,renderedFocus)),{today,calendar:eventsOnDay(today),empty:'Nothing planned today.'}));updateClock();return;
   }
   if(view==='habits'){root.append(habitsView(today));return;}
+  if(view==='recent'){root.append(recentView());return;}
   if(view==='inbox'){root.append(inboxView(all,today));updateSubmission();return;}
   if(view==='recurring'){
     root.append(header('','Recurring tasks'),list('Repeat schedules',all.filter(t=>t.repeat&&!['dismissed','done'].includes(t.status)).sort(OW.compare),{today,scheduled:true,empty:'No recurring tasks. Use Add task to make one.'}));return;
@@ -1053,11 +1167,11 @@ function closeDialog(d){
     void saveTask(true);
   }else d.close();
 }
-for(const d of [editor,setup,projectEditor,blocksDialog,peopleEditor,habitEditor])for(const b of d.querySelectorAll('.close'))b.addEventListener('click',()=>closeDialog(d));
+for(const d of [editor,setup,projectEditor,blocksDialog,peopleEditor,habitEditor,chatImport])for(const b of d.querySelectorAll('.close'))b.addEventListener('click',()=>closeDialog(d));
 for(const d of [editor,projectEditor,blocksDialog])d.addEventListener('cancel',e=>{e.preventDefault();closeDialog(d);});
 window.addEventListener('hashchange',render);
 function resume(){
-  updateDayView();if(mode!=='live')return;
+  updateDayView();updateHabitClock();if(mode!=='live')return;
   cancelRequests(true);void refresh();
 }
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)resume();});
@@ -1065,6 +1179,7 @@ window.addEventListener('pageshow',e=>{if(e.persisted)resume();});
 window.addEventListener('focus',resume);
 window.addEventListener('online',resume);
 window.addEventListener('storage',e=>{
+  if(e.key===timerKey()){render();return;}
   if(mode!=='live')return;
   if(e.key===CFG){
     const other=get(CFG,{});
@@ -1076,5 +1191,6 @@ window.addEventListener('storage',e=>{
 });
 setInterval(()=>{if(!document.hidden)resume();},20000);
 setInterval(updateDayView,5000);
+setInterval(()=>{if(!document.hidden)updateHabitClock();},1000);
 if(mode==='demo')showDemo();
 else{const restored=restoreTabSession();render();if(restored)void refresh();if(config.client)void loadGis().catch(()=>{});}

@@ -130,10 +130,10 @@ footer{gap:7px;flex-wrap:wrap}.footer-tools{display:flex;align-items:center;gap:
 .focus-segment.wfh{background:#8fbee9}
 
 /* One urgency palette for project cards, task badges and the new-task picker. */
-.urgency-1{--urgency-bg:#e2f4e8;--urgency-ink:#275e42;--urgency-line:#b5d9c2}
-.urgency-2{--urgency-bg:#e5efff;--urgency-ink:#2c538a;--urgency-line:#bdd2f1}
-.urgency-3{--urgency-bg:#fff4ce;--urgency-ink:#6d5417;--urgency-line:#e7d496}
-.urgency-4{--urgency-bg:#ffedd8;--urgency-ink:#873b02;--urgency-line:#efc69b}
+.urgency-1{--urgency-bg:#eceef1;--urgency-ink:#404956;--urgency-line:#c9d0d9}
+.urgency-2{--urgency-bg:#e2f4e8;--urgency-ink:#275e42;--urgency-line:#b5d9c2}
+.urgency-3{--urgency-bg:#e5efff;--urgency-ink:#2c538a;--urgency-line:#bdd2f1}
+.urgency-4{--urgency-bg:#fff1bb;--urgency-ink:#6d5417;--urgency-line:#e7d193}
 .urgency-5{--urgency-bg:#ffe4e7;--urgency-ink:#9c2636;--urgency-line:#efbac1}
 .project,.tag[class*="urgency-"],#quickTask #quickBody .quick-five .quick-choice{
   background:var(--urgency-bg);color:var(--urgency-ink);border-color:var(--urgency-line)

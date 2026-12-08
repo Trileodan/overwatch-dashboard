@@ -66,12 +66,36 @@ const OW = (() => {
     if(!Array.isArray(values))return [];
     const out=new Map();
     for(const value of values){const name=tagName(value),key=tagKey(name);
-      if(name&&!out.has(key))out.set(key,STARTER_TAGS.find(t=>tagKey(t)===key)||name);
+      if(name&&!out.has(key))out.set(key,name);
       if(out.size>=limit)break;
     }
     return [...out.values()];
   }
-  function wfhRank(t){return Number(t.area==='work'&&t.tags?.some(tag=>tagKey(tag)==='wfh'));}
+  const TAGS_ID='overwatch-tag-options-v1';
+  function tagOperation(data){
+    try{
+      const raw=JSON.parse(data)?.tagOption;
+      if(!raw||typeof raw.from!=='string'||typeof raw.to!=='string')return null;
+      const from=tagKey(raw.from),to=tagName(raw.to);
+      if((raw.from&&!from)||(raw.to&&!to)||(!from&&!to))return null;
+      return {from,to};
+    }catch{return null;}
+  }
+  function tagSettings(rows){
+    const names=new Map(STARTER_TAGS.map(name=>[tagKey(name),name])),seen=new Set();
+    let wfh='wfh';
+    for(const [op,id,,data] of rows.slice(1)){
+      if(id!==TAGS_ID||!keyRE.test(op||'')||seen.has(op))continue;
+      const change=tagOperation(data);if(!change)continue;seen.add(op);
+      if(change.from)names.delete(change.from);
+      const key=tagKey(change.to);
+      if(key)names.set(key,change.to);
+      if(wfh&&change.from===wfh)wfh=key;
+      else if(!wfh&&key==='wfh')wfh=key;
+    }
+    return {names:[...names.values()],wfh};
+  }
+  function wfhRank(t,key){return Number(Boolean(key&&t.area==='work'&&t.tags?.some(tag=>tagKey(tag)===key)));}
   function clean(input) {
     if (!input || typeof input !== 'object' || Array.isArray(input)) return {};
     const out=Object.create(null);
@@ -102,6 +126,15 @@ const OW = (() => {
     if (!HEADER.every((k,i)=>rows?.[0]?.[i]===k)) throw new Error('The TaskLog sheet needs the exact four headers in the setup guide.');
     for (const [op,id,at,json] of rows.slice(1)) {
       if (!keyRE.test(op||'')||!keyRE.test(id||'')||seen.has(op)||typeof json!=='string') continue;
+      if(id===TAGS_ID){
+        const change=tagOperation(json);if(!change)continue;seen.add(op);
+        if(change.from)for(const task of tasks.values()){
+          if(task.kind==='task'&&task.tags?.some(t=>tagKey(t)===change.from)){
+            task.tags=cleanTags(task.tags.flatMap(t=>tagKey(t)===change.from?(change.to?[change.to]:[]):[t]));
+          }
+        }
+        continue;
+      }
       let patch; try {patch=clean(JSON.parse(json));} catch {continue;}
       if (!Object.keys(patch).length) continue;
       const previous=tasks.get(id);
@@ -172,11 +205,11 @@ const OW = (() => {
     return week;
   }
   function activeArea(blocks,now){const min=minuteOfDay(now),b=blocks?.find(b=>b.start<=min&&min<b.end);return b?.focus||b?.area||'';}
-  function compareForPeriod(a,b,area){
+  function compareForPeriod(a,b,area,wfh='wfh'){
     const urgent=Number(urgency(b)===5)-Number(urgency(a)===5);
     if(urgent)return urgent;
     if(!area||urgency(a)===5)return compare(a,b);
-    if(area==='wfh'){const diff=wfhRank(b)-wfhRank(a);if(diff)return diff;area='work';}
+    if(area==='wfh'){const diff=wfhRank(b,wfh)-wfhRank(a,wfh);if(diff)return diff;area='work';}
     return Number(b.area===area)-Number(a.area===area)||compare(a,b);
   }
   const ORDER_ID='overwatch-today-order-';
@@ -193,20 +226,20 @@ const OW = (() => {
   function effectiveUrgency(t,day=dateKey()){
     return t.kind!=='project'&&t.status==='open'&&validDate(day)&&t.due===day?5:urgency(t);
   }
-  function orderToday(items,area,manual=[],day=dateKey()){
+  function orderToday(items,area,manual=[],day=dateKey(),wfh='wfh'){
     const pos=new Map(manual.map((id,i)=>[id,i]));
     const rank=t=>({...t,urgency:effectiveUrgency(t,day)});
     return items.map(t=>[t,rank(t)]).sort(([a,ra],[b,rb])=>
-      (pos.get(a.id)??Infinity)-(pos.get(b.id)??Infinity)||compareToday(ra,rb,area)).map(([t])=>t);
+      (pos.get(a.id)??Infinity)-(pos.get(b.id)??Infinity)||compareToday(ra,rb,area,wfh)).map(([t])=>t);
   }
   function sectionJobCounts(items){
     const counts={work:0,home:0,personal:0};
     for(const t of items)if(t.kind!=='project'&&AREAS.includes(t.area)&&['open','waiting','delegated'].includes(t.status))counts[t.area]++;
     return counts;
   }
-  function compareToday(a,b,area){
+  function compareToday(a,b,area,wfh='wfh'){
     const urgent=Number(urgency(b)===5)-Number(urgency(a)===5);
-    return urgent||(area==='wfh'&&urgency(a)!==5?wfhRank(b)-wfhRank(a):0)||Number(!!b.repeat)-Number(!!a.repeat)||compareForPeriod(a,b,area);
+    return urgent||(area==='wfh'&&urgency(a)!==5?wfhRank(b,wfh)-wfhRank(a,wfh):0)||Number(!!b.repeat)-Number(!!a.repeat)||compareForPeriod(a,b,area,wfh);
   }
   const HABIT_ID='overwatch-habit-';
   function addDays(day,n){return new Date(Date.parse(day)+n*864e5).toISOString().slice(0,10);}
@@ -272,6 +305,6 @@ const OW = (() => {
   function patchFor(old,desired) {
     const patch=clean(desired);return Object.fromEntries(Object.entries(patch).filter(([k,v])=>!old||(k==='repeat'?JSON.stringify(old.repeat??null)!==JSON.stringify(v):k==='tags'?JSON.stringify(old.tags??[])!==JSON.stringify(v):old[k]!==v)));
   }
-  return {HEADER,AREAS,STATUSES,PRIORITIES,TZ,dateKey,validDate,clean,fold,urgency,effectiveUrgency,compare,isToday,isRepeatOccurrence,archived,minuteOfDay,startOfDay,patchFor,BLOCK_ID,dayIndex,cleanBlocks,schedule,activeArea,compareForPeriod,PEOPLE_ID,DEFAULT_PEOPLE,cleanPerson,people,repeatRule,repeatDay,nextRepeat,archiveRows,compareToday,ORDER_ID,dayOrders,orderToday,sectionJobCounts,recent,habits,HABIT_ID,HABIT_OPTIONS_ID,habitOptions,habitName,habitEntry,addDays,weekStart,STARTER_TAGS,tagName,tagKey,cleanTags};
+  return {HEADER,AREAS,STATUSES,PRIORITIES,TZ,dateKey,validDate,clean,fold,urgency,effectiveUrgency,compare,isToday,isRepeatOccurrence,archived,minuteOfDay,startOfDay,patchFor,BLOCK_ID,dayIndex,cleanBlocks,schedule,activeArea,compareForPeriod,PEOPLE_ID,DEFAULT_PEOPLE,cleanPerson,people,repeatRule,repeatDay,nextRepeat,archiveRows,compareToday,ORDER_ID,dayOrders,orderToday,sectionJobCounts,recent,habits,HABIT_ID,HABIT_OPTIONS_ID,habitOptions,habitName,habitEntry,addDays,weekStart,STARTER_TAGS,TAGS_ID,tagSettings,tagName,tagKey,cleanTags};
 })();
 if(typeof module!=='undefined') module.exports=OW;

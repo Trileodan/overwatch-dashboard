@@ -141,3 +141,11 @@ footer{gap:7px;flex-wrap:wrap}.footer-tools{display:flex;align-items:center;gap:
 .project:hover{background:color-mix(in srgb,var(--urgency-bg) 90%,var(--urgency-ink))}
 .project-stats .count{font-variant-numeric:tabular-nums;color:inherit}
 .project-arrow{font-size:1.15em;line-height:1}
+
+.tag-manage-entry{border-top:1px solid #e2e4ec;padding:.6rem 0}
+.tag-manage-row{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem}
+.tag-manage-label{display:grid;flex:1;min-width:7rem;overflow-wrap:anywhere}
+.tag-manage-row button,.tag-remove-confirm button{min-height:40px}
+.tag-rename-form,.tag-remove-confirm{margin:.6rem 0 .25rem}
+.tag-remove-confirm button+button{margin-left:.5rem}
+@media(max-width:420px){.tag-rename-form{display:flex;flex-wrap:wrap;gap:.4rem}.tag-rename-form label,.tag-rename-form input{width:100%}}

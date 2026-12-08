@@ -190,9 +190,14 @@ const OW = (() => {
     }
     return ids;
   }
-  function orderToday(items,area,manual=[]){
+  function effectiveUrgency(t,day=dateKey()){
+    return t.kind!=='project'&&t.status==='open'&&validDate(day)&&t.due===day?5:urgency(t);
+  }
+  function orderToday(items,area,manual=[],day=dateKey()){
     const pos=new Map(manual.map((id,i)=>[id,i]));
-    return [...items].sort((a,b)=>(pos.get(a.id)??Infinity)-(pos.get(b.id)??Infinity)||compareToday(a,b,area));
+    const rank=t=>({...t,urgency:effectiveUrgency(t,day)});
+    return items.map(t=>[t,rank(t)]).sort(([a,ra],[b,rb])=>
+      (pos.get(a.id)??Infinity)-(pos.get(b.id)??Infinity)||compareToday(ra,rb,area)).map(([t])=>t);
   }
   function sectionJobCounts(items){
     const counts={work:0,home:0,personal:0};
@@ -239,8 +244,12 @@ const OW = (() => {
     }
     return [...log.values()].sort((a,b)=>b.day.localeCompare(a.day)||String(b.at).localeCompare(String(a.at))||a.id.localeCompare(b.id));
   }
+  function isRepeatOccurrence(t,day=dateKey()){
+    return !!t.repeat&&(repeatDay(t.repeat,day)||t.due===day)&&!t.repeatDone?.[day];
+  }
   function isToday(t,today=dateKey()){
-    return t.kind!=='project'&&t.status==='open'&&(t.repeat?repeatDay(t.repeat,today)&&!t.repeatDone?.[today]:t.plan===today);
+    return t.kind!=='project'&&t.status==='open'&&
+      (t.repeat?isRepeatOccurrence(t,today):t.plan===today||t.due===today);
   }
   function archived(t,today=dateKey()){
     const days=(Date.parse(today)-Date.parse(t.doneOn))/864e5;
@@ -263,6 +272,6 @@ const OW = (() => {
   function patchFor(old,desired) {
     const patch=clean(desired);return Object.fromEntries(Object.entries(patch).filter(([k,v])=>!old||(k==='repeat'?JSON.stringify(old.repeat??null)!==JSON.stringify(v):k==='tags'?JSON.stringify(old.tags??[])!==JSON.stringify(v):old[k]!==v)));
   }
-  return {HEADER,AREAS,STATUSES,PRIORITIES,TZ,dateKey,validDate,clean,fold,urgency,compare,isToday,archived,minuteOfDay,startOfDay,patchFor,BLOCK_ID,dayIndex,cleanBlocks,schedule,activeArea,compareForPeriod,PEOPLE_ID,DEFAULT_PEOPLE,cleanPerson,people,repeatRule,repeatDay,nextRepeat,archiveRows,compareToday,ORDER_ID,dayOrders,orderToday,sectionJobCounts,recent,habits,HABIT_ID,HABIT_OPTIONS_ID,habitOptions,habitName,habitEntry,addDays,weekStart,STARTER_TAGS,tagName,tagKey,cleanTags};
+  return {HEADER,AREAS,STATUSES,PRIORITIES,TZ,dateKey,validDate,clean,fold,urgency,effectiveUrgency,compare,isToday,isRepeatOccurrence,archived,minuteOfDay,startOfDay,patchFor,BLOCK_ID,dayIndex,cleanBlocks,schedule,activeArea,compareForPeriod,PEOPLE_ID,DEFAULT_PEOPLE,cleanPerson,people,repeatRule,repeatDay,nextRepeat,archiveRows,compareToday,ORDER_ID,dayOrders,orderToday,sectionJobCounts,recent,habits,HABIT_ID,HABIT_OPTIONS_ID,habitOptions,habitName,habitEntry,addDays,weekStart,STARTER_TAGS,tagName,tagKey,cleanTags};
 })();
 if(typeof module!=='undefined') module.exports=OW;

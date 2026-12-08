@@ -575,7 +575,7 @@ async function change(t,patch,message){
 async function toggle(t){
   if(t.occurrence){await change(t,{repeatDone:{[t.occurrence]:false}},'Occurrence reopened.');return;}
   if(t.repeat&&t.status!=='done'){
-    const day=OW.dateKey();if(!OW.repeatDay(t.repeat,day)||t.repeatDone?.[day])return;
+    const day=OW.dateKey();if(!OW.isRepeatOccurrence(t,day))return;
     const reset=t.status==='open'?{}:{status:'open'};
     if(await change(t,{...reset,repeatDone:{[day]:true}},'Completed for today.')){
       offerUndo('Occurrence completed.',()=>change(t,{...('status' in reset?{status:t.status}:{}),repeatDone:{[day]:false}},'Completion undone.'));
@@ -802,7 +802,7 @@ function sections(){
 const urgencyNames={1:'Whenever',2:'Low',3:'Normal',4:'High',5:'Urgent'};
 function urgencyTone(u){return 'urgency-'+u;}
 function urgencyTag(item,compact=false){
-  const u=OW.urgency(item),tag=elm('span','tag '+urgencyTone(u));
+  const u=OW.effectiveUrgency(item),tag=elm('span','tag '+urgencyTone(u));
   const name='Urgency '+u+' of 5, '+urgencyNames[u];tag.setAttribute('aria-label',name);tag.title=name;
   tag.append(elm('b','',String(u)));if(!compact)tag.append(document.createTextNode(' · '+urgencyNames[u]));
   return tag;
@@ -831,9 +831,10 @@ function taskRow(t,{candidate=false,historical=false,scheduled=false,planning=fa
     const b=elm('input','');b.type='checkbox';b.checked=selected.has(t.id);b.setAttribute('aria-label','Select '+t.title);
     b.addEventListener('change',()=>{if(b.checked)selected.add(t.id);else selected.delete(t.id);updateSubmission();});row.append(b);
   }else if(planning&&t.status==='open'&&!t.repeat){
-    const b=elm('input',''); b.type='checkbox'; b.checked=t.plan===today||pickedToday.has(t.id);
-    b.disabled=t.plan===today;
-    b.setAttribute('aria-label',(t.plan===today?'Already on Today: ':'Select for Today: ')+t.title);
+    const onToday=OW.isToday(t,today);
+    const b=elm('input',''); b.type='checkbox'; b.checked=onToday||pickedToday.has(t.id);
+    b.disabled=onToday;
+    b.setAttribute('aria-label',(onToday?'Already on Today: ':'Select for Today: ')+t.title);
     row.classList.toggle('picked',pickedToday.has(t.id));
     b.addEventListener('change',()=>{if(b.checked)pickedToday.add(t.id);else pickedToday.delete(t.id);row.classList.toggle('picked',b.checked);updatePlanBar(scope);});row.append(b);
   }
@@ -846,10 +847,10 @@ function taskRow(t,{candidate=false,historical=false,scheduled=false,planning=fa
     const next=OW.nextRepeat(t,today), msg=!next?'Repeats':t.status!=='open'?'Repeat paused':next===today?'Repeats':'Next · '+weekday.format(dateAt(next))+' '+detailDate.format(dateAt(next));
     meta.append(elm('span','tag repeat-tag',msg));
   }
-  else if(t.due)meta.append(elm('span','',(t.due<today?'Overdue · ':t.due===today?'Due today':'Due ')+(t.due===today?'':detailDate.format(dateAt(t.due)))));
-  else if(t.plan&&t.plan!==today&&!candidate)meta.append(elm('span','','Do '+detailDate.format(dateAt(t.plan))));
+  if(t.status!=='done'&&t.due)meta.append(elm('span','',(t.due<today?'Overdue · ':t.due===today?'Due today':'Due ')+(t.due===today?'':detailDate.format(dateAt(t.due)))));
+  else if(t.status!=='done'&&!t.repeat&&t.plan&&t.plan!==today&&!candidate)meta.append(elm('span','','Do '+detailDate.format(dateAt(t.plan))));
   if(t.status==='delegated')meta.append(elm('span','tag owner-tag',t.assignee||'No person selected'));
-  if(planning&&!t.repeat&&t.plan===today)meta.append(elm('span','tag planned','On Today'));
+  if(planning&&!t.repeat&&OW.isToday(t,today))meta.append(elm('span','tag planned','On Today'));
   if(meta.childElementCount)body.append(meta);
   if(t.tags?.length){const tags=elm('div','task-row-tags');for(const tag of t.tags){const chip=btn('task-tag-chip',tag,()=>openTag(tag));chip.setAttribute('aria-label','Filter by '+tag);tags.append(chip);}body.append(tags);}
   if(candidate||historical){
@@ -866,7 +867,7 @@ function taskRow(t,{candidate=false,historical=false,scheduled=false,planning=fa
   row.append(body);
   const end=elm('div','row-end');
   if(t.status!=='done')end.append(urgencyTag(t));
-  const hasOccurrence=!t.repeat||t.status==='done'||OW.repeatDay(t.repeat,today)&&!t.repeatDone?.[today];
+  const hasOccurrence=!t.repeat||t.status==='done'||OW.isRepeatOccurrence(t,today);
   if(!candidate&&!historical&&!scheduled&&hasOccurrence){
     const done=btn('quiet finish',t.status==='done'?'↶':'✓',()=>toggle(t));
     done.setAttribute('aria-label',(t.status==='done'?'Reopen ':'Complete ')+t.title+(t.occurrence?' · '+detailDate.format(dateAt(t.occurrence)):''));
@@ -980,7 +981,7 @@ function pendingPlans(area,today=OW.dateKey()){
   const {id}=route();
   return jobs().filter(t=>(area==='tags'
     ?id&&t.tags?.some(tag=>OW.tagKey(tag)===id)
-    :t.area===area)&&t.status==='open'&&!t.repeat&&t.plan!==today&&pickedToday.has(t.id));
+    :t.area===area)&&t.status==='open'&&!t.repeat&&!OW.isToday(t,today)&&pickedToday.has(t.id));
 }
 function updatePlanBar(area){
   const button=$('#submitPlan'), count=$('#planCount');if(!button||!count)return;
@@ -1314,7 +1315,7 @@ function render(){
     actions.append(inbox,add);
     const tomorrow=!!timelineOffset, shownDay=tomorrow?nextDay(today):today;
     const order=OW.dayOrders([OW.HEADER,...todayOrderRows],shownDay);
-    const planned=OW.orderToday(all.filter(t=>OW.isToday(t,shownDay)),tomorrow?'':renderedFocus,order);
+    const planned=OW.orderToday(all.filter(t=>OW.isToday(t,shownDay)),tomorrow?'':renderedFocus,order,today);
     root.append(dayTimeline(shownDay,tomorrow),actions,sections(),list(tomorrow?'To do tomorrow':'To do today',planned,
       {today,sortable:!tomorrow,scheduled:tomorrow,empty:tomorrow?'Nothing planned tomorrow.':'Nothing planned today.'}));
     updateClock();return;

@@ -723,14 +723,6 @@ function eventsOnDay(today){
     OW.dateKey(new Date(e.start))<=today&&OW.dateKey(new Date(e.end||e.start))>=today&&
     (!e.end||+new Date(e.end)>midnight)).sort((a,b)=>Number(b.allDay)-Number(a.allDay)||new Date(a.start)-new Date(b.start));
 }
-function eventListRow(e,today){
-  const row=elm('div','row calendar-task '+e.area), badge=elm('span','event-time',e.allDay?'All day':OW.dateKey(new Date(e.start))<today?'Ongoing':clock.format(new Date(e.start)));
-  const body=elm('div','row-body');let link;
-  try{const u=new URL(e.url);if(u.protocol==='https:'&&['calendar.google.com','www.google.com'].includes(u.hostname))link=u.href;}catch{}
-  const title=elm(link?'a':'span','row-title',e.title);
-  if(link){title.href=link;title.target='_blank';title.rel='noopener noreferrer';}
-  body.append(title);row.append(badge,body,elm('span','tag area',label(e.area)));return row;
-}
 function dayTimeline(today,isTomorrow=false){
   const p=elm('section','timeline'),head=elm('div','timeline-head'),left=elm('div',''),right=elm('div','now');
   left.append(elm('div','eyebrow',longDate.format(dateAt(today))),elm('h1','',isTomorrow?'Tomorrow':'Today'));
@@ -776,7 +768,7 @@ function dayTimeline(today,isTomorrow=false){
     const edge=Math.min(start,1413), end=Math.min(1439,Math.max(stop,edge+30));
     let lane=laneEnds.findIndex(x=>x+15<=edge);if(lane<0)lane=laneEnds.length;
     laneEnds[lane]=end;
-    const b=elm('button','event-marker '+e.area+(end-edge<85?' short':''));b.type='button';b.append(elm('span','',e.title));
+    const b=elm('button','event-marker '+e.area+(end-edge<85?' short':''));b.type='button';
     b.style.setProperty('--start',(edge/1439*100)+'%');
     b.style.setProperty('--length',((end-edge)/1439*100)+'%');
     b.style.setProperty('--lane',lane);
@@ -787,7 +779,6 @@ function dayTimeline(today,isTomorrow=false){
   }
   grid.style.setProperty('--lanes',Math.max(1,laneEnds.length));
   grid.append(rules,track);if(!isTomorrow){track.append(elm('span','time-fill'));grid.append(elm('div','cursor'));}grid.append(tick);const timesHelp=blockRail(today,track);p.append(allday,grid,tooltip);if(timesHelp)p.append(timesHelp);
-  if(isTomorrow){const summary=elm('div','tomorrow-events');if(calendarCapturedAt){const c=new Date(calendarCapturedAt);summary.append(elm('p','subtle','Calendar snapshot · '+detailDate.format(c)+' at '+clock.format(c)));}if(!current.length)summary.append(elm('p','subtle',mode==='live'&&!calendarCapturedAt&&!config.useCalendar?'No morning calendar snapshot yet.':'No events scheduled.'));else for(const e of current)summary.append(eventListRow(e,today));p.append(summary);}
   return p;
 }
 function sections(){
@@ -887,15 +878,10 @@ function taskRow(t,{candidate=false,historical=false,scheduled=false,planning=fa
 }
 function list(title,items,options={}){
   const n=elm('section','list'+(options.candidate?' review':'')),head=elm('div','list-head'),info=elm('div','');
-  info.append(elm('h2','',title),elm('span','count',String(items.length+(options.calendar?.length||0))));head.append(info);
+  info.append(elm('h2','',title),elm('span','count',String(items.length)));head.append(info);
   if(options.button)head.append(options.button);
   n.append(head);
-  if(options.calendar?.length){
-    n.append(elm('h3','list-sub','Calendar'));
-    const grouped=elm('div','calendar-rows');for(const e of options.calendar)grouped.append(eventListRow(e,options.today));n.append(grouped);
-    if(items.length)n.append(elm('h3','list-sub','Tasks'));
-  }
-  if(!items.length&&!options.calendar?.length)n.append(elm('p','empty',options.empty||'Nothing here.'));
+  if(!items.length)n.append(elm('p','empty',options.empty||'Nothing here.'));
   else if(items.length){
     if(options.sortable&&items.length>1&&items.length<=300){
       const group=elm('div','today-sortable');
@@ -991,7 +977,10 @@ function updateSubmission(){
   b.disabled=!n;count.textContent=n+' selected';
 }
 function pendingPlans(area,today=OW.dateKey()){
-  return jobs().filter(t=>t.area===area&&t.status==='open'&&!t.repeat&&t.plan!==today&&pickedToday.has(t.id));
+  const {id}=route();
+  return jobs().filter(t=>(area==='tags'
+    ?id&&t.tags?.some(tag=>OW.tagKey(tag)===id)
+    :t.area===area)&&t.status==='open'&&!t.repeat&&t.plan!==today&&pickedToday.has(t.id));
 }
 function updatePlanBar(area){
   const button=$('#submitPlan'), count=$('#planCount');if(!button||!count)return;
@@ -1003,7 +992,7 @@ async function submitPlan(area){
   if(!batch.length)return;
   if(await save(batch.map(t=>({id:t.id,patch:{plan:today}})),undefined,batch.length===1?'1 task added to Today.':batch.length+' tasks added to Today.')){
     for(const t of batch)pickedToday.delete(t.id);
-    go('today');if(mode==='live')void refresh(false);
+    timelineOffset=0;go('today');if(mode==='live')void refresh(false);
   }
 }
 function planBar(area){
@@ -1297,9 +1286,10 @@ function tagsView(all,today,key,add){
   const matches=visible.filter(t=>t.tags?.some(v=>OW.tagKey(v)===key));let appended=false;
   for(const [state,title] of [['open','To do'],['waiting','Blocked'],['delegated','Delegated']]){
     const items=matches.filter(t=>t.status===state).sort(OW.compare);
-    if(items.length){root.append(list(title,items,{today,scope:'tags'}));appended=true;}
+    if(items.length){root.append(list(title,items,{today,scope:'tags',planning:state==='open'}));appended=true;}
   }
   if(!appended)root.append(list(name,[],{empty:'No unfinished tasks with this tag.'}));
+  if(matches.some(t=>t.status==='open'&&!t.repeat))root.append(planBar('tags'));
   return root;
 }
 function render(){
@@ -1307,7 +1297,7 @@ function render(){
   const {view,id}=route(),today=OW.dateKey(),root=$('#views');renderedDay=today;renderedFocus=OW.activeArea(week[OW.dayIndex(today)],new Date());root.replaceChildren();
   const isConnected=!!isLive();
   $('#mode').textContent=mode==='demo'?'Demo':isConnected?(seenAt?(stale?'Sync paused':'Live'):'Connecting'):seenAt?'Sync paused':'Locked';
-  syncLabel();$('#refresh').hidden=mode==='demo';$('#archive').hidden=view==='archive';$('#calendar').hidden=view==='calendar';$('#habits').hidden=view==='habits'||(mode==='live'&&!seenAt&&!runningTimer());
+  syncLabel();$('#refresh').hidden=mode==='demo';$('#archive').hidden=view==='archive';$('#calendar').hidden=view==='calendar';$('#tags').hidden=view==='tags';$('#habits').hidden=view==='habits'||(mode==='live'&&!seenAt&&!runningTimer());
   $('#reconnect').hidden=mode!=='live'||isConnected||!seenAt;
   $('#mode').hidden=!$('#reconnect').hidden;
   if(mode==='live'&&!seenAt){
@@ -1321,10 +1311,15 @@ function render(){
     const actions=elm('div','today-actions');
     const incoming=all.filter(t=>t.status==='suggested').length, older=all.filter(t=>t.status==='review').length;
     const inbox=btn('muted-button inbox-link',incoming?'Task inbox · '+incoming+' new':older?'Task inbox · '+older+' to check':'Task inbox',()=>go('inbox'));
-    actions.append(inbox,btn('muted-button tags-link','Tags',()=>go('tags')),add);
-    root.append(dayTimeline(timelineOffset?nextDay(today):today,!!timelineOffset),actions,sections(),list('To do today',OW.orderToday(all.filter(t=>OW.isToday(t,today)),renderedFocus,OW.dayOrders(todayOrderRows.length?[OW.HEADER,...todayOrderRows]:[OW.HEADER],today)),{today,sortable:true,calendar:eventsOnDay(today),empty:'Nothing planned today.'}));updateClock();return;
+    actions.append(inbox,add);
+    const tomorrow=!!timelineOffset, shownDay=tomorrow?nextDay(today):today;
+    const order=OW.dayOrders([OW.HEADER,...todayOrderRows],shownDay);
+    const planned=OW.orderToday(all.filter(t=>OW.isToday(t,shownDay)),tomorrow?'':renderedFocus,order);
+    root.append(dayTimeline(shownDay,tomorrow),actions,sections(),list(tomorrow?'To do tomorrow':'To do today',planned,
+      {today,sortable:!tomorrow,scheduled:tomorrow,empty:tomorrow?'Nothing planned tomorrow.':'Nothing planned today.'}));
+    updateClock();return;
   }
-  if(view==='tags'){root.append(tagsView(all,today,id,add));return;}
+  if(view==='tags'){root.append(tagsView(all,today,id,add));updatePlanBar('tags');return;}
   if(view==='habits'){root.append(habitsView(today));return;}
   if(view==='manage-habits'){root.append(header('personal','Manage habits','habits','← Habits'),manageHabits());return;}
   if(view==='recent'){root.append(recentView());return;}
@@ -1477,6 +1472,7 @@ $('#brand').addEventListener('click',()=>{timelineOffset=0;go('today');});
 $('#archive').addEventListener('click',()=>go('archive'));
 $('#calendar').addEventListener('click',()=>go('calendar'));
 $('#habits').addEventListener('click',openHabits);
+$('#tags').addEventListener('click',()=>go('tags'));
 $('#settings').addEventListener('click',openSetup);
 $('#settingsBlocks').addEventListener('click',()=>{setup.close();openBlocks(timelineOffset&&route().view==='today'?nextDay(OW.dateKey()):OW.dateKey());});
 $('#settingsPeople').addEventListener('click',()=>{setup.close();openPeople();});

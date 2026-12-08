@@ -11,9 +11,6 @@
 
 .sync-state{font-size:.72rem;font-weight:600;color:#d5e2ec;text-align:right}.sync-state:empty,#taskHint:empty{display:none}
 .timeline-switch{margin-top:.35rem;white-space:nowrap;font-weight:700;border:1px solid currentColor}
-.tomorrow-events:not(:empty){border-top:1px solid #ffffff2b;margin-top:.75rem;padding-top:.25rem}
-.tomorrow-events .row{color:inherit;background:none;border-color:#ffffff2b}
-.tomorrow-events .event-time,.tomorrow-events .subtle{color:#e1e3f0}
 @media(max-width:380px){.sync-state{max-width:68px;line-height:1.15}.timeline-switch{font-size:.8rem;padding:.2rem .35rem}}
 
 .focus-panel{margin-top:12px;padding-top:8px;border-top:1px solid #ffffff2b}
@@ -115,7 +112,6 @@ footer{gap:7px;flex-wrap:wrap}.footer-tools{display:flex;align-items:center;gap:
 .quick-day{min-height:46px}
 
 /* Reusable tag choices and cross-section filters. */
-.today-actions .tags-link{min-width:56px;min-height:44px;flex:none}
 @media(max-width:650px){.today-actions .primary{width:auto;flex:1;white-space:nowrap}.today-actions .inbox-link{flex:1}}
 .task-tags-picker{min-width:0;border:1px solid #e2d9f3;border-radius:11px;background:#fbf9ff}
 .task-tags-picker summary{min-height:44px;padding:11px 12px;font-weight:720;color:#4e3b73;cursor:pointer;overflow-wrap:anywhere}

@@ -149,3 +149,6 @@ footer{gap:7px;flex-wrap:wrap}.footer-tools{display:flex;align-items:center;gap:
 .tag-rename-form,.tag-remove-confirm{margin:.6rem 0 .25rem}
 .tag-remove-confirm button+button{margin-left:.5rem}
 @media(max-width:420px){.tag-rename-form{display:flex;flex-wrap:wrap;gap:.4rem}.tag-rename-form label,.tag-rename-form input{width:100%}}
+
+.calendar-list-head{display:flex;align-items:center;justify-content:space-between;gap:8px}.calendar-copy{min-height:42px;flex-shrink:0;font-size:.78rem}
+@media(max-width:420px){.calendar-copy{padding-inline:7px}}

@@ -20,7 +20,7 @@ Organisation Planner
   The jobs remain in their projects, and only the selected ones are planned.
 - **Sample events** are off by default. Turn them on in Settings if you want
   to try the timeline. After connecting a real calendar, change events in
-  Google Calendar; the dashboard reads them and does not edit them.
+  Google Calendar; the dashboard reads them. New events can be added from Calendar → Add event.
 - **Task inbox:** near Add task on Today; review each suggestion with its context and source when available. Keep a job in its section without planning it, dismiss it with Undo, or submit explicitly selected
   suggestions to add them to Today. New tasks you enter and save yourself
   are deliberate additions. Tasks captured by chat should normally go to
@@ -146,7 +146,7 @@ Google scopes: `https://www.googleapis.com/auth/spreadsheets`,
 `https://www.googleapis.com/auth/calendar.calendarlist.readonly` and
 `https://www.googleapis.com/auth/calendar.events.readonly`. The Sheets grant
 is broader than one file, but the app only reads/writes the configured sheet.
-Calendar access is read-only. Refreshing an already connected tab restores its
+Direct viewing remains read-only. Copying a new Overwatch event uses a separate optional permission. Refreshing an already connected tab restores its
 short-lived Google session until expiry (at most about an hour). No refresh
 token or full synced task list is stored. Once Google expires the connection,
 the open dashboard keeps working from its last loaded copy; edits stay in this
@@ -195,3 +195,9 @@ sort, delete or overwrite earlier rows. Store only the fields that changed.
 
 Do not retire the older register or change the morning automation before verifying
 the new list. Read-only access or creation of a new file is not a shared write.
+
+### Add events from Overwatch
+
+From **Calendar → Add event**, enter a title, day, area and either all-day or a time range. Times use Europe/London. In Live mode the event saves to the private TaskLog and appears in the calendar and the appropriate timeline; Demo stays in this browser.
+
+To copy a saved event, choose **Copy to Google** on its row. The first time, enable the optional Google Calendar copy permission in Settings and reconnect, then choose **Copy to Google** again. Google Calendar API must be enabled for the OAuth client. Copy uses `calendar.events.owned` and creates a private event on the connected account’s primary calendar, without guests or invitations. Google and Overwatch are independent copies; the app does not edit or delete Google events. The original remains saved in Overwatch if the copy fails. No credentials or event details are published with the code.

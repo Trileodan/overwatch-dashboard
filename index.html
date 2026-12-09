@@ -10,9 +10,10 @@
 <link rel="icon" type="image/png" sizes="192x192" href="./overwatch-icon-192.png">
 <link rel="apple-touch-icon" href="./overwatch-icon-192.png">
 <link rel="manifest" href="./manifest.webmanifest">
-<link rel="stylesheet" href="./style.css?v=25">
-<script src="./model.js?v=25" defer></script>
-<script src="./app.js?v=25" defer></script>
+<link rel="stylesheet" href="./style.css?v=26">
+<script src="./model.js?v=26" defer></script>
+<script src="./calendar.js?v=26" defer></script>
+<script src="./app.js?v=26" defer></script>
 </head>
 <body>
 <header class="top"><div class="wrap top-in"><button type="button" class="brand" id="brand"><span class="logo" aria-hidden="true">⌁</span> OVERWATCH</button><div class="tools"><span id="syncState" class="sync-state" role="status"></span><span id="mode" class="pill">Demo</span><button type="button" class="quiet" id="reconnect" hidden>Reconnect</button><button type="button" class="quiet" id="settings">Settings</button></div></div></header>
@@ -82,12 +83,25 @@
 <label>Add a name<input name="newPerson" maxlength="50"></label>
 <div class="dialog-actions"><button type="button" class="quiet close">Done</button><button type="submit" class="primary">Add name</button></div>
 <p id="peopleError" class="error" role="alert"></p></form></dialog>
+<dialog id="calendarEditor" aria-labelledby="calendarEditorTitle"><form id="calendarForm">
+<div class="dialog-head"><h2 id="calendarEditorTitle">Add event</h2><button type="button" class="quiet close" aria-label="Close">×</button></div>
+<label>Event title<input name="title" maxlength="180" required></label>
+<label>Section<select name="area"><option value="work">Work</option><option value="home">Home</option><option value="personal" selected>Personal</option></select></label>
+<label>Date<input name="startDay" type="date" required></label>
+<label class="line-label"><input type="checkbox" name="allDay"> All day</label>
+<div id="calendarTimeFields"><div class="fields"><label>Starts<input type="time" name="startTime" value="09:00" required></label><label>Ends<input type="time" name="endTime" value="10:00" required></label></div>
+<label>End date<input name="endDay" type="date" required></label><p class="subtle">UK time</p></div>
+<p class="subtle">Saves to Overwatch. You can copy it to your primary Google Calendar afterwards.</p>
+<p class="error" id="calendarError" role="alert"></p>
+<div class="dialog-actions"><button type="button" class="quiet close">Cancel</button><button type="submit" class="primary">Save event</button></div>
+</form></dialog>
 <dialog id="setup"><form id="setupForm"><div class="dialog-head"><h2>Settings</h2><button type="button" class="quiet close" aria-label="Close">×</button></div>
 <div id="settingsTools" class="settings-tools"><button type="button" class="muted-button" id="settingsBlocks">Edit time blocks</button><button type="button" class="muted-button" id="settingsPeople">Delegation names</button><button type="button" class="muted-button" id="settingsRepeat">Recurring tasks</button><button type="button" class="muted-button" id="settingsHabits">Manage habits</button><button type="button" class="muted-button" id="settingsTags">Manage tags</button></div><label id="sampleSetting" class="line-label"><input name="showDemoEvents" type="checkbox"> Show sample calendar events</label>
 <p>The demo is only on this browser. Live mode reads and writes your private Google Sheet and can display selected Google calendars. No task or calendar data is published to GitHub.</p>
 <label>Google OAuth web client ID<input name="client" placeholder="…apps.googleusercontent.com" autocomplete="off"></label>
 <label>Private spreadsheet ID or URL<input name="sheet" autocomplete="off"></label>
 <label class="line-label"><input name="useCalendar" type="checkbox"> Read Google Calendar directly (optional)</label>
+<label class="line-label"><input name="copyCalendar" type="checkbox"> Allow copying events to my primary Google Calendar (optional)</label>
 <p class="subtle">Live mode needs one-time Google Cloud setup. See the setup guide in the dashboard files. Google’s Sheets permission is not limited to this one file; the dashboard only requests rows from the configured file.</p>
 <div id="calendarPicker"></div>
 <p class="error" id="setupError" role="alert"></p>

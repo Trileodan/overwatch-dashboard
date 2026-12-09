@@ -3,6 +3,8 @@ const $=(s,base=document)=>base.querySelector(s);
 let calendarCapturedAt='', todayOrderRows=[], cancelTodayGesture=null;
 const DEMO='ow.demo.v2', SAMPLES='ow.demo.events', CFG='ow.config.v1', MODE='ow.mode.v1';
 const OUTBOX='ow.pending.v1.', TAB_SESSION='ow.tab-session.v1', REQUEST_MS=12000;
+const CALENDAR_WRITE='https://www.googleapis.com/auth/calendar.events.owned';
+let ownCalendarEvents=[], calendarWriteAllowed=false, copyingCalendarEvent='';
 const SCOPE='https://www.googleapis.com/auth/spreadsheets', CAL=['https://www.googleapis.com/auth/calendar.calendarlist.readonly','https://www.googleapis.com/auth/calendar.events.readonly'];
 const FMT=(options)=>new Intl.DateTimeFormat('en-GB',{timeZone:OW.TZ,...options});
 const detailDate=FMT({day:'numeric',month:'short'}), clock=FMT({hour:'2-digit',minute:'2-digit'}), weekday=FMT({weekday:'short'}), longDate=FMT({weekday:'long',day:'numeric',month:'long'});
@@ -13,7 +15,7 @@ function btn(cls,txt,action){const b=elm('button',cls,txt);b.type='button';b.add
 function dateAt(d){return new Date(d+'T12:00:00Z');}
 function nextDay(day){return new Date(+dateAt(day)+864e5).toISOString().slice(0,10);}
 function label(s){return {work:'Work',home:'Home',personal:'Personal',wfh:'Work from home',open:'To do',waiting:'Blocked',delegated:'Delegated',review:'Needs a check',done:'Completed'}[s]||s;}
-function route(){const [raw,id]=location.hash.slice(1).split('/');const view=['today','archive','calendar','inbox','recurring','habits','manage-habits','manage-tags','recent','tags',...OW.AREAS].includes(raw)?raw:'today';if(view==='tags'){try{return {view,id:OW.tagKey(decodeURIComponent(id||''))};}catch{return {view,id:''};}}return {view,id:OW.AREAS.includes(view)&&/^[A-Za-z0-9_-]{1,100}$/.test(id||'')?id:''};}
+function route(){const [raw,id]=location.hash.slice(1).split('/');const view=['today','archive','calendar','inbox','recurring','habits','manage-habits','manage-tags','recent','tags','debrief',...OW.AREAS].includes(raw)?raw:'today';if(view==='tags'){try{return {view,id:OW.tagKey(decodeURIComponent(id||''))};}catch{return {view,id:''};}}return {view,id:OW.AREAS.includes(view)&&/^[A-Za-z0-9_-]{1,100}$/.test(id||'')?id:''};}
 function go(view,id=''){const hash='#'+view+(id?'/'+id:'');if(location.hash!==hash)location.hash=hash;else render();}
 function projectList(area){return tasks.filter(t=>t.kind==='project'&&t.area===area&&t.status!=='dismissed').sort(OW.compare);}
 function projectsFor(area){return projectList(area);}
@@ -80,13 +82,13 @@ function demoEvents(){
 function isLive(){return mode==='live'&&token&&Date.now()<deadline;}
 function clearTabSession(){try{sessionStorage.removeItem(TAB_SESSION);}catch{}}
 function retainTabSession(){
-  try{sessionStorage.setItem(TAB_SESSION,JSON.stringify({client:config.client,sheet:config.sheet,useCalendar:!!config.useCalendar,token,deadline,calendarAllowed}));}catch{}
+  try{sessionStorage.setItem(TAB_SESSION,JSON.stringify({client:config.client,sheet:config.sheet,useCalendar:!!config.useCalendar,copyCalendar:!!config.copyCalendar,token,deadline,calendarAllowed,calendarWriteAllowed}));}catch{}
 }
 function restoreTabSession(){
   try{
     const stored=JSON.parse(sessionStorage.getItem(TAB_SESSION));
-    if(stored?.token&&stored.client===config.client&&stored.sheet===config.sheet&&stored.useCalendar===!!config.useCalendar&&Number.isFinite(stored.deadline)&&Date.now()<stored.deadline){
-      ({token,deadline,calendarAllowed}=stored);return true;
+    if(stored?.token&&stored.client===config.client&&stored.sheet===config.sheet&&stored.useCalendar===!!config.useCalendar&&!!stored.copyCalendar===!!config.copyCalendar&&Number.isFinite(stored.deadline)&&Date.now()<stored.deadline){
+      ({token,deadline,calendarAllowed}=stored);calendarWriteAllowed=stored.calendarWriteAllowed===true;return true;
     }
   }catch{}
   clearTabSession();return false;
@@ -95,6 +97,7 @@ function cancelRequests(overdueOnly=false){
   for(const [controller,started] of requests)if(!overdueOnly||Date.now()-started>=REQUEST_MS)controller.abort();
 }
 function clearLive(){
+  ownCalendarEvents=[];calendarWriteAllowed=false;copyingCalendarEvent='';
   cancelRequests();clearTabSession();savedMessage='';syncing=false;clearUndo();generation++; selectionVersion++; pendingRefresh=false; selected.clear(); pickedToday.clear(); lastRows=null;week=OW.schedule([]);peopleNames=[...OW.DEFAULT_PEOPLE];token=''; deadline=0;calendarAllowed=false;calendars=[];tasks=[];events=[];todayOrderRows=[];habitLog=[];habitConfig=[];habitManageDraft='';tagConfig=OW.tagSettings([OW.HEADER]);tagEdit=null;tagManageDraft='';habitOffset=0;habitEdit=null;if(habitEditor.open)habitEditor.close();calendarCapturedAt='';seenAt=null;stale=false;loading=false;
 }
 function showDemo(){
@@ -131,13 +134,13 @@ async function pullEvents(selected){
       fields:'nextPageToken,items(id,iCalUID,summary,start,end,htmlLink,status,attendees(self,responseStatus))'
     },'items');
     return items.filter(e=>e.status!=='cancelled'&&!e.attendees?.some(a=>a.self&&a.responseStatus==='declined')&&(e.start?.date||e.start?.dateTime))
-      .map(e=>({id:id+':'+e.id,area,uid:e.iCalUID,title:e.summary||'Busy',start:e.start.date||e.start.dateTime,end:e.end?.date||e.end?.dateTime,allDay:!!e.start.date,url:e.htmlLink,calendar:calendars.find(c=>c.id===id)?.summary||''}));
+      .map(e=>({id:id+':'+e.id,area,googleEventId:e.id,uid:e.iCalUID,title:e.summary||'Busy',start:e.start.date||e.start.dateTime,end:e.end?.date||e.end?.dateTime,allDay:!!e.start.date,url:e.htmlLink,calendar:calendars.find(c=>c.id===id)?.summary||''}));
   }));
   const unique=new Map();for(const e of groups.flat()){const key=[e.uid||e.title,e.start,e.end].join('|');if(!unique.has(key))unique.set(key,e);}
   return [...unique.values()].sort((a,b)=>a.start.slice(0,10).localeCompare(b.start.slice(0,10))||(+new Date(a.start))-(+new Date(b.start)));
 }
 function sessionExpired(){
-  token='';deadline=0;calendarAllowed=false;clearTabSession();stale=true;
+  token='';deadline=0;calendarAllowed=false;calendarWriteAllowed=false;clearTabSession();stale=true;
   status(seenAt?'Google disconnected. Keep working here; changes will sync after you reconnect.':'Reconnect to Google to load your dashboard.','error');render();
 }
 const CALENDAR_SNAPSHOT='overwatch-calendar-snapshot-v1';
@@ -172,8 +175,9 @@ function pendingRows(){
 }
 function displayRows(rows,mergePending=true){
   const all=mergePending?[...rows,...pendingRows().flatMap(p=>p.batch)]:rows;
+  ownCalendarEvents=OWCalendar.rows(all);
   todayOrderRows=all.filter(row=>String(row[1]).startsWith(OW.ORDER_ID));
-  const taskRows=all.filter(row=>row[1]!==CALENDAR_SNAPSHOT&&row[1]!==OW.PEOPLE_ID&&!String(row[1]).startsWith(OW.HABIT_ID)&&!String(row[1]).startsWith(OW.BLOCK_ID)&&!String(row[1]).startsWith(OW.ORDER_ID));
+  const taskRows=all.filter(row=>row[1]!==CALENDAR_SNAPSHOT&&!String(row[1]).startsWith(OWCalendar.PREFIX)&&row[1]!==OW.PEOPLE_ID&&!String(row[1]).startsWith(OW.HABIT_ID)&&!String(row[1]).startsWith(OW.BLOCK_ID)&&!String(row[1]).startsWith(OW.ORDER_ID));
   tasks=OW.fold(taskRows);tagConfig=OW.tagSettings(taskRows);recentJobs=OW.recent(taskRows,tasks);
   week=OW.schedule(all);
   habitLog=OW.habits(all);habitConfig=OW.habitOptions(all);
@@ -209,7 +213,7 @@ async function refresh(withCalendars=true){
   if(!isLive()){if(token)sessionExpired();return;}
   if(loading){pendingRefresh=true;return;}
   const rev=generation, selection=selectionVersion;loading=true;
-  const before=JSON.stringify([tasks,events,calendarCapturedAt,week,habitLog,habitConfig,tagConfig,recentJobs,todayOrderRows]), previouslySeen=!!seenAt;
+  const before=JSON.stringify([tasks,events,ownCalendarEvents,calendarCapturedAt,week,habitLog,habitConfig,tagConfig,recentJobs,todayOrderRows]), previouslySeen=!!seenAt;
   try{
     const body=await googleRequest(rangeUrl()+'?valueRenderOption=UNFORMATTED_VALUE');
     if(rev!==generation||!isLive())return;
@@ -218,7 +222,7 @@ async function refresh(withCalendars=true){
     displayRows(rows);lastRows=rows;seenAt=new Date();stale=false;
     const pending=pendingRows().length;
     if(!config.useCalendar||!calendarAllowed){const snap=calendarSnapshot(rows);events=snap.events;calendarCapturedAt=snap.stamp;}
-    if(!previouslySeen||before!==JSON.stringify([tasks,events,calendarCapturedAt,week,habitLog,habitConfig,tagConfig,recentJobs,todayOrderRows])||$('#mode').textContent!=='Live')render();
+    if(!previouslySeen||before!==JSON.stringify([tasks,events,ownCalendarEvents,calendarCapturedAt,week,habitLog,habitConfig,tagConfig,recentJobs,todayOrderRows])||$('#mode').textContent!=='Live')render();
     if(pending){
       syncing=true;syncLabel();
       const send=async()=>{
@@ -233,8 +237,8 @@ async function refresh(withCalendars=true){
       if(navigator.locks)await navigator.locks.request('overwatch-sheet:'+config.sheet,{ifAvailable:true},lock=>lock?send():undefined);
       else await send();
       if(rev!==generation||!isLive())return;
-      const beforeWrite=JSON.stringify([tasks,week,habitLog,habitConfig,tagConfig,todayOrderRows]);displayRows(rows);
-      if(beforeWrite!==JSON.stringify([tasks,week,habitLog,habitConfig,tagConfig,todayOrderRows]))render();
+      const beforeWrite=JSON.stringify([tasks,ownCalendarEvents,week,habitLog,habitConfig,tagConfig,todayOrderRows]);displayRows(rows);
+      if(beforeWrite!==JSON.stringify([tasks,ownCalendarEvents,week,habitLog,habitConfig,tagConfig,todayOrderRows]))render();
       if(!pendingRows().length){status(savedMessage||'Changes synced.');savedMessage='';}
     }else if(level==='error'||banner==='Connecting…'){status('');}
     syncing=false;syncLabel();
@@ -720,7 +724,7 @@ function updateClock(){
 }
 function eventsOnDay(today){
   const midnight=+OW.startOfDay(dateAt(today));
-  return events.filter(e=>e.allDay?e.start<=today&&(!e.end?e.start===today:e.end>today):
+  return OWCalendar.merge(events,ownCalendarEvents).filter(e=>e.allDay?e.start<=today&&(!e.end?e.start===today:e.end>today):
     OW.dateKey(new Date(e.start))<=today&&OW.dateKey(new Date(e.end||e.start))>=today&&
     (!e.end||+new Date(e.end)>midnight)).sort((a,b)=>Number(b.allDay)-Number(a.allDay)||new Date(a.start)-new Date(b.start));
 }
@@ -1361,6 +1365,17 @@ function tagsView(all,today,key,add){
   if(matches.some(t=>t.status==='open'&&!t.repeat))root.append(planBar('tags'));
   return root;
 }
+function renderDebrief(root,all,today){
+  const tomorrow=nextDay(today);
+  const completed=OW.archiveRows(all,today).filter(t=>t.doneOn===today&&(!t.occurrence||t.status==='done'&&all.find(x=>x.id===t.id)?.status!=='dismissed')).sort((a,b)=>String(b.updated).localeCompare(String(a.updated))||a.title.localeCompare(b.title));
+  const planned=(day,focus)=>OW.orderToday(all.filter(t=>OW.isToday(t,day)),focus,OW.dayOrders([OW.HEADER,...todayOrderRows],day),today,tagConfig.wfh);
+  const heading=header('','End-of-day debrief');
+  heading.append(elm('p','subtle',longDate.format(dateAt(today))));
+  root.append(heading,
+    list('Completed today',completed,{today,scheduled:true,empty:'No tasks completed today.'}),
+    list('Unfinished today',planned(today,renderedFocus),{today,scheduled:true,empty:'Nothing left on Today.'}),
+    list('To do tomorrow',planned(tomorrow,''),{today,scheduled:true,empty:'Nothing planned tomorrow.'}));
+}
 function render(){
   cancelTodayGesture?.();
   const {view,id}=route(),today=OW.dateKey(),root=$('#views');renderedDay=today;renderedFocus=OW.activeArea(week[OW.dayIndex(today)],new Date());root.replaceChildren();
@@ -1376,6 +1391,7 @@ function render(){
   }
   const add=btn('primary','＋ Add task',()=>openTask(null));
   const all=jobs();
+  if(view==='debrief'){renderDebrief(root,all,today);return;}
   if(view==='today'){
     const actions=elm('div','today-actions');
     const incoming=all.filter(t=>t.status==='suggested').length, older=all.filter(t=>t.status==='review').length;
@@ -1385,7 +1401,7 @@ function render(){
     const order=OW.dayOrders([OW.HEADER,...todayOrderRows],shownDay);
     const planned=OW.orderToday(all.filter(t=>OW.isToday(t,shownDay)),tomorrow?'':renderedFocus,order,today,tagConfig.wfh);
     root.append(dayTimeline(shownDay,tomorrow),actions,sections(),list(tomorrow?'To do tomorrow':'To do today',planned,
-      {today,sortable:!tomorrow,scheduled:tomorrow,empty:tomorrow?'Nothing planned tomorrow.':'Nothing planned today.'}));
+      {today,sortable:!tomorrow,scheduled:tomorrow,button:!tomorrow?btn('muted-button','Debrief',()=>go('debrief')):null,empty:tomorrow?'Nothing planned tomorrow.':'Nothing planned today.'}));
     updateClock();return;
   }
   if(view==='manage-tags'){root.append(header('','Manage tags','today','← Settings'),manageTags());root.querySelector('.subhead > button')?.addEventListener('click',openSetup);return;}
@@ -1399,12 +1415,20 @@ function render(){
   }
   if(view==='calendar'){
     root.append(header('','Calendar'));
-    const calendar=elm('section','list'),h=elm('div','list-head');
-    h.append(elm('h2','','Upcoming'));calendar.append(h);
-    const ordered=events.filter(e=>e.allDay?(e.end||e.start)>=today:OW.dateKey(new Date(e.end||e.start))>=today);
+    const calendar=elm('section','list'),h=elm('div','list-head calendar-list-head');
+    h.append(elm('h2','','Upcoming'),btn('primary','＋ Add event',openCalendarEditor));calendar.append(h);
+    const ordered=OWCalendar.merge(events,ownCalendarEvents).filter(e=>e.allDay?(e.end?e.end>today:e.start>=today):OW.dateKey(new Date(e.end||e.start))>=today);
     for(const e of ordered){
       const d=e.allDay?dateAt(e.start):new Date(e.start),n=elm('article','row '+e.area),body=elm('div','row-body'),meta=elm('p','row-meta');
-      body.append(elm('h3','row-title',e.title));meta.append(elm('span','tag area',label(e.area)),elm('span','',detailDate.format(d)+' · '+(e.allDay?'All day':clock.format(d))));body.append(meta);n.append(body);calendar.append(n);
+      body.append(elm('h3','row-title',e.title));meta.append(elm('span','tag area',label(e.area)),elm('span','',detailDate.format(d)+' · '+(e.allDay?'All day':clock.format(d))));body.append(meta);n.append(body);
+      if(e.id.startsWith(OWCalendar.PREFIX)){
+        if(e.google)meta.append(elm('span','','On Google Calendar'));
+        else if(mode==='live'){
+          const b=btn('muted-button calendar-copy',copyingCalendarEvent===e.id?'Copying…':'Copy to Google',()=>copyCalendarEvent(e));
+          b.disabled=!!copyingCalendarEvent;n.append(b);
+        }
+      }
+      calendar.append(n);
     }
     if(calendarCapturedAt){
       const captured=new Date(calendarCapturedAt), age=Date.now()-+captured;
@@ -1480,6 +1504,7 @@ function openSetup(){
   $('#sampleSetting').hidden=mode!=='demo';
   setupForm.elements.showDemoEvents.checked=get(SAMPLES,false);
   setupForm.elements.client.value=config.client||'';setupForm.elements.sheet.value=config.sheet||'';
+  setupForm.elements.copyCalendar.checked=!!config.copyCalendar;
   setupForm.elements.useCalendar.checked=!!config.useCalendar;$('#setupError').textContent='';
   $('#logout').hidden=mode!=='live';picker();if(!setup.open)setup.showModal();
 }
@@ -1500,7 +1525,7 @@ setupForm.addEventListener('submit',async e=>{
   const next=Object.fromEntries(new FormData(setupForm)), client=next.client.trim(), sheet=next.sheet.trim().match(/\/spreadsheets\/d\/([\w-]+)/)?.[1]||next.sheet.trim();
   if(!/^[\w-]+\.apps\.googleusercontent\.com$/.test(client)||!/^[-\w]{15,150}$/.test(sheet)){er.textContent='Enter a valid OAuth web client ID and Google Sheets ID or URL.';return;}
   if(location.protocol!=='https:'&&location.hostname!=='localhost'&&location.hostname!=='127.0.0.1'){er.textContent='Google sign-in requires GitHub Pages (HTTPS) or localhost.';return;}
-  const useCalendar=!!next.useCalendar, button=$('button[type=submit]',setupForm);
+  const useCalendar=!!next.useCalendar, copyCalendar=!!next.copyCalendar, button=$('button[type=submit]',setupForm);
   const same=mode==='live'&&config.client===client&&config.sheet===sheet, revAtStart=generation;
   if(button.disabled)return;
   let active=true, promptTimer;
@@ -1508,7 +1533,7 @@ setupForm.addEventListener('submit',async e=>{
   button.disabled=true;
   try{
     await loadGis();
-    const oauth=google.accounts.oauth2.initTokenClient({client_id:client,scope:[SCOPE,...(useCalendar?CAL:[])].join(' '),include_granted_scopes:false,
+    const oauth=google.accounts.oauth2.initTokenClient({client_id:client,scope:[SCOPE,...(useCalendar?CAL:[]),...(copyCalendar?[CALENDAR_WRITE]:[])].join(' '),include_granted_scopes:false,
       callback:async result=>{
         if(!finish())return;
         if(result.error){er.textContent='Google did not grant access. Check the OAuth origin and test-user settings.';return;}
@@ -1519,7 +1544,8 @@ setupForm.addEventListener('submit',async e=>{
         mode='live';put(MODE,mode);token=result.access_token;
         deadline=Date.now()+Math.max(0,Math.min(3600,Number(result.expires_in)||0)-20)*1000;
         calendarAllowed=useCalendar&&google.accounts.oauth2.hasGrantedAllScopes(result,...CAL);
-        config={client,sheet,useCalendar,calendars:previous||{}};put(CFG,config);retainTabSession();
+        calendarWriteAllowed=copyCalendar&&google.accounts.oauth2.hasGrantedAllScopes(result,CALENDAR_WRITE);
+        config={client,sheet,useCalendar,copyCalendar,calendars:previous||{}};put(CFG,config);retainTabSession();
         $('#logout').hidden=false;status('Connecting…');render();const rev=generation;
         if(calendarAllowed){
           try{
@@ -1527,6 +1553,7 @@ setupForm.addEventListener('submit',async e=>{
             if(rev!==generation)return;calendars=items;picker();
           }catch(err){if(rev===generation)er.textContent='Calendar list unavailable: '+err.message;}
         }else if(useCalendar)er.textContent='Calendar permission wasn’t granted. Task sync can still work.';
+        if(copyCalendar&&!calendarWriteAllowed&&!er.textContent)er.textContent='Google Calendar write permission wasn’t granted. Overwatch events and tasks still work.';
         if(rev!==generation)return;await refresh();
         if(rev===generation&&isLive()&&seenAt&&!stale&&!er.textContent&&(!useCalendar||Object.keys(config.calendars||{}).length))setup.close();
         else if(rev===generation&&!er.textContent&&(!isLive()||!seenAt||stale))er.textContent=banner;
@@ -1538,6 +1565,68 @@ setupForm.addEventListener('submit',async e=>{
     oauth.requestAccessToken({prompt:same?'':'select_account'});
   }catch(err){if(finish())er.textContent=err.message;}
 });
+
+const calendarEditor=$('#calendarEditor'), calendarForm=$('#calendarForm');
+function calendarTimeFields(){
+  const allDay=calendarForm.elements.allDay.checked;
+  $('#calendarTimeFields').hidden=allDay;
+  for(const key of ['startTime','endTime','endDay'])calendarForm.elements[key].required=!allDay;
+}
+function openCalendarEditor(){
+  if(!writable())return;
+  calendarForm.reset();$('#calendarError').textContent='';
+  const day=timelineOffset?nextDay(OW.dateKey()):OW.dateKey();
+  calendarForm.elements.startDay.value=day;calendarForm.elements.endDay.value=day;
+  calendarTimeFields();calendarEditor.showModal();
+}
+calendarForm.elements.allDay.addEventListener('change',calendarTimeFields);
+calendarForm.elements.startDay.addEventListener('change',()=>{
+  if(!calendarForm.elements.endDay.value||calendarForm.elements.endDay.value<calendarForm.elements.startDay.value)
+    calendarForm.elements.endDay.value=calendarForm.elements.startDay.value;
+});
+calendarForm.addEventListener('submit',event=>{
+  event.preventDefault();
+  const v=calendarForm.elements, error=$('#calendarError'), allDay=v.allDay.checked;
+  const start=allDay?v.startDay.value:OWCalendar.fromLondon(v.startDay.value,v.startTime.value);
+  const end=allDay?(OW.validDate(start)?nextDay(start):''):OWCalendar.fromLondon(v.endDay.value,v.endTime.value);
+  const calendarEvent=OWCalendar.clean({title:v.title.value,area:v.area.value,start,end,allDay});
+  if(!calendarEvent){error.textContent=!start||!end?'Choose a valid date and UK time.':'Enter a title and make sure the event ends after it starts.';return;}
+  const id=OWCalendar.PREFIX+crypto.randomUUID().replace(/-/g,'');
+  if(save([{id,patch:{calendarEvent}}],msg=>{error.textContent=msg;},'Event saved in Overwatch.')){
+    calendarEditor.close();void refresh(false);
+  }
+});
+async function copyCalendarEvent(event){
+  if(mode!=='live'||copyingCalendarEvent)return;
+  if(!isLive()||!calendarWriteAllowed){
+    openSetup();
+    setupForm.elements.copyCalendar.checked=true;
+    $('#setupError').textContent='Connect with Google Calendar copying enabled, then tap Copy to Google again. The event stays saved in Overwatch.';
+    return;
+  }
+  const pending=pendingRows().some(x=>x.batch.some(r=>r[1]===event.id));
+  if(pending){status('Wait for the Overwatch event to sync before copying it to Google.');void refresh(false);return;}
+  if(!ownCalendarEvents.some(e=>e.id===event.id&&!e.google))return;
+  const rev=generation,payload=OWCalendar.payload(event);
+  if(!payload.id)return;
+  copyingCalendarEvent=event.id;render();
+  const url='https://www.googleapis.com/calendar/v3/calendars/primary/events';
+  try{
+    let result;
+    try{result=await googleRequest(url+'?sendUpdates=none',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});}
+    catch(e){if(e.status!==409||rev!==generation)throw e;result=await googleRequest(url+'/'+encodeURIComponent(payload.id));}
+    if(rev!==generation)return;
+    if(result.id!==payload.id||result.status==='cancelled')throw new Error('Google didn’t confirm an active event.');
+    if(save([{id:event.id,patch:{calendarGoogle:true}}],()=>status('Copied to Google. Overwatch couldn’t record the confirmation on this device.','error'),'Copied to your primary Google Calendar.'))void refresh();
+  }catch(e){
+    if(rev!==generation)return;
+    if(e.status===401){sessionExpired();status('Your event is saved in Overwatch. Reconnect to Google and retry the copy.','error');}
+    else status('Your event is saved in Overwatch. The Google copy couldn’t be confirmed. '+e.message,'error');
+  }finally{
+    if(rev===generation){copyingCalendarEvent='';render();}
+  }
+}
+
 $('#brand').addEventListener('click',()=>{timelineOffset=0;go('today');});
 $('#archive').addEventListener('click',()=>go('archive'));
 $('#calendar').addEventListener('click',()=>go('calendar'));
@@ -1568,7 +1657,7 @@ function closeDialog(d){
     void saveTask(true);
   }else d.close();
 }
-for(const d of [editor,setup,projectEditor,blocksDialog,peopleEditor,habitEditor,chatImport])for(const b of d.querySelectorAll('.close'))b.addEventListener('click',()=>closeDialog(d));
+for(const d of [editor,setup,projectEditor,blocksDialog,peopleEditor,habitEditor,chatImport,calendarEditor])for(const b of d.querySelectorAll('.close'))b.addEventListener('click',()=>closeDialog(d));
 for(const d of [editor,projectEditor,blocksDialog])d.addEventListener('cancel',e=>{e.preventDefault();closeDialog(d);});
 window.addEventListener('hashchange',render);
 function resume(){

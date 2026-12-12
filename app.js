@@ -352,10 +352,16 @@ function tagFields(values,onChange,{open=false}={}){
 let editTags=[];
 const quick=$('#quickTask'), quickBody=$('#quickBody'), quickTitle=$('#quickTitle'), quickBack=$('#quickBack'), quickProgress=$('#quickProgress');
 let quickDraft=null, quickStack=[], quickStep='', quickSaving=false, quickMonth='';
-function openQuickTask(){
-  if(!writable())return;
+function openQuickTask(suggestion=null){
+  if(!writable()||quick.open)return;
   const {view,id}=route();
   quickDraft={id:crypto.randomUUID(),baseView:view,baseProject:id,title:'',notes:'',due:'',area:'',project:'',urgency:3,status:'open',assignee:'',tags:[],plan:'',freq:'',days:[],repeatStart:OW.dateKey()};
+  if(suggestion){
+    const current=jobs().find(t=>t.id===suggestion.id&&t.status==='suggested');
+    if(!current)return;
+    Object.assign(quickDraft,{id:current.id,suggestion:true,generation,updated:current.updated,title:current.title,notes:current.notes,due:current.due,area:current.area,
+      project:projectList(current.area).some(p=>p.id===current.project)?current.project:'',urgency:OW.urgency(current),tags:OW.cleanTags(current.tags)});
+  }
   quickStack=[];quickMonth='';quickStep='details';drawQuick(false);quick.showModal();$('#quickTaskName').focus();
 }
 function quickNext(step){
@@ -408,19 +414,27 @@ async function finishQuick(){
   const d=quickDraft;if(!d||quickSaving)return;
   const repeat=d.freq&&OW.repeatRule({weeks:Number(d.freq),frequency:d.freq,days:d.days,start:d.repeatStart});
   if(d.freq&&!repeat){$('#quickError').textContent='Choose a repeat day.';return;}
-  const patch=OW.clean({title:d.title,notes:d.notes,due:d.due,area:d.area,project:d.project,urgency:d.urgency,status:d.status,tags:d.tags,assignee:d.status==='delegated'?d.assignee:'',plan:repeat?'':d.plan,...(repeat?{repeat}:{}),...(d.status==='done'?{doneOn:OW.dateKey(),doneFrom:'open'}:{})});
+  const current=d.suggestion&&jobs().find(t=>t.id===d.id&&t.status==='suggested');
+  if(d.suggestion&&(!current||d.generation!==generation||d.updated!==current.updated)){$('#quickError').textContent='This suggestion changed. Close and reopen it to continue.';return;}
+  const source=current&&sourceFrom(current.notes||'');
+  let notes=d.notes;
+  if(source&&sourceFrom(notes)?.url!==source.url){
+    const citation='Source: '+source.url;
+    notes=notes.slice(0,Math.max(0,1398-citation.length)).trimEnd()+'\n\n'+citation;
+  }
+  const patch=OW.clean({title:d.title,notes,due:d.due,area:d.area,project:d.project,urgency:d.urgency,status:d.status,tags:d.tags,assignee:d.status==='delegated'?d.assignee:'',plan:repeat?'':d.plan,...(repeat?{repeat}:current?.repeat?{repeat:null}:{}),...(d.status==='done'?{doneOn:OW.dateKey(),doneFrom:'open'}:{})});
   if(d.project&&!projectList(d.area).some(p=>p.id===d.project)){d.project='';quickNext('project');$('#quickError').textContent='That project is no longer available.';return;}
   quickSaving=true;
   const error=$('#quickError');
   try{
-    const ok=await save([{id:d.id,patch}],msg=>error.textContent=msg,'Task added.');
-    if(ok){quick.close();quickDraft=null;if(mode==='live')void refresh(false);}
+    const ok=await save([{id:d.id,patch}],msg=>error.textContent=msg,d.suggestion?'Task kept.':'Task added.');
+    if(ok){if(d.suggestion){selected.delete(d.id);updateSubmission();}quick.close();quickDraft=null;if(mode==='live')void refresh(false);}
   }catch{error.textContent='Couldn’t save the task. Try again.';}
   finally{quickSaving=false;}
 }
 function drawQuick(focus=true){
   const d=quickDraft,s=quickStep;quickBody.replaceChildren();$('#quickError').textContent='';
-  const names={details:'Add task',profile:'Profile',project:'Project',urgency:'Urgency',status:'Status',person:'Delegated to',repeat:'Repeat?',frequency:'How often?',repeatDays:'Which days?',repeatStart:'First date',today:'Add to today’s to-do list?',plan:'Plan for a specific day?',planDate:'Pick a day',finishDone:'Add as completed?'};
+  const names={details:d.suggestion?'Keep task':'Add task',profile:'Profile',project:'Project',urgency:'Urgency',status:'Status',person:'Delegated to',repeat:'Repeat?',frequency:'How often?',repeatDays:'Which days?',repeatStart:'First date',today:'Add to today’s to-do list?',plan:'Plan for a specific day?',planDate:'Pick a day',finishDone:'Add as completed?'};
   quickTitle.textContent=names[s];quickProgress.textContent=s==='details'?'':d.title;
   quickBack.hidden=s==='details';
   if(s==='details'){
@@ -440,7 +454,7 @@ function drawQuick(focus=true){
   }else if(s==='urgency'){
     quickChoices([1,2,3,4,5].map(n=>[n,String(n),d.urgency===n,'tag '+urgencyTone(n)]),v=>{d.urgency=v;quickNext('status');},'quick-five');
   }else if(s==='status'){
-    quickChoices([['open','To do'],['waiting','Blocked'],['delegated','Delegated'],['review','To check'],['suggested','Suggestion'],['done','Completed']].map(([v,t])=>[v,t,d.status===v]),quickStatus);
+    quickChoices([['open','To do'],['waiting','Blocked'],['delegated','Delegated'],['review','To check'],...(!d.suggestion?[['suggested','Suggestion']]:[]),['done','Completed']].map(([v,t])=>[v,t,d.status===v]),quickStatus);
   }else if(s==='person'){
     if(!peopleNames.length)quickHelp('No names saved. You can add names in Settings → Delegation names, or assign someone later.');
     quickChoices([...peopleNames.map(n=>[n,n,d.assignee===n]),['','Assign later',false]],n=>{d.assignee=n;quickNext('repeat');});
@@ -460,9 +474,9 @@ function drawQuick(focus=true){
     quickHelp(d.freq==='1'||d.freq==='2'?'Choose the date to start the schedule. It will run on the weekdays you picked.':d.freq==='monthly'?'Repeats on this day each month, or the last day if the month is shorter.':d.freq==='annual'?'Repeats on this date each year. 29 February becomes 28 February in other years.':'Choose the first day. It repeats every day from then on.');
     quickDate(d.repeatStart,key=>{d.repeatStart=key;d.plan='';void finishQuick();},{min:OW.dateKey(),caption:'First repeat date'});
   }else if(s==='today'){
-    quickChoices([[true,'Yes · Add task'],[false,'No']],yes=>{if(yes){d.plan=OW.dateKey();void finishQuick();}else quickNext('plan');});
+    quickChoices([[true,d.suggestion?'Yes · Keep task':'Yes · Add task'],[false,'No']],yes=>{if(yes){d.plan=OW.dateKey();void finishQuick();}else quickNext('plan');});
   }else if(s==='plan'){
-    quickChoices([[true,'Yes · Pick a day'],[false,'No · Add task']],yes=>{if(yes)quickNext('planDate');else{d.plan='';void finishQuick();}});
+    quickChoices([[true,'Yes · Pick a day'],[false,d.suggestion?'No · Keep task':'No · Add task']],yes=>{if(yes)quickNext('planDate');else{d.plan='';void finishQuick();}});
   }else if(s==='planDate'){
     quickDate(d.plan,key=>{d.plan=key;void finishQuick();},{min:OW.dateKey(),caption:'Planned day'});
   }else if(s==='finishDone'){
@@ -826,7 +840,8 @@ function sourceFrom(notes){
 }
 async function resolveInbox(t,keep){
   if(!writable())return;
-  selected.delete(t.id);
+  if(keep&&t.status==='suggested'){openQuickTask(t);return;}
+  selected.delete(t.id);pickedToday.delete(t.id);
   const ok=await change(t,{status:keep?'open':'dismissed',plan:''},keep?'Kept in '+label(t.area)+'. Not added to Today.':'Dismissed. Not added to your jobs.');
   if(ok&&!keep)offerUndo('Task dismissed.',()=>change(t,{status:t.status,plan:t.plan||''},'Restored to the inbox.'));
 }
@@ -835,7 +850,7 @@ function taskRow(t,{candidate=false,historical=false,scheduled=false,planning=fa
   if(candidate){
     const b=elm('input','');b.type='checkbox';b.checked=selected.has(t.id);b.setAttribute('aria-label','Select '+t.title);
     b.addEventListener('change',()=>{if(b.checked)selected.add(t.id);else selected.delete(t.id);updateSubmission();});row.append(b);
-  }else if(planning&&t.status==='open'&&!t.repeat){
+  }else if(planning&&canPlan(t,scope)){
     const onToday=OW.isToday(t,today);
     const b=elm('input',''); b.type='checkbox'; b.checked=onToday||pickedToday.has(t.id);
     b.disabled=onToday;
@@ -855,7 +870,7 @@ function taskRow(t,{candidate=false,historical=false,scheduled=false,planning=fa
   if(t.status!=='done'&&t.due)meta.append(elm('span','',(t.due<today?'Overdue · ':t.due===today?'Due today':'Due ')+(t.due===today?'':detailDate.format(dateAt(t.due)))));
   else if(t.status!=='done'&&!t.repeat&&t.plan&&t.plan!==today&&!candidate)meta.append(elm('span','','Do '+detailDate.format(dateAt(t.plan))));
   if(t.status==='delegated')meta.append(elm('span','tag owner-tag',t.assignee||'No person selected'));
-  if(planning&&!t.repeat&&OW.isToday(t,today))meta.append(elm('span','tag planned','On Today'));
+  if(planning&&canPlan(t,scope)&&OW.isToday(t,today))meta.append(elm('span','tag planned','On Today'));
   if(meta.childElementCount)body.append(meta);
   if(t.tags?.length){const tags=elm('div','task-row-tags');for(const tag of t.tags){const chip=btn('task-tag-chip',tag,()=>openTag(tag));chip.setAttribute('aria-label','Filter by '+tag);tags.append(chip);}body.append(tags);}
   if(candidate||historical){
@@ -982,11 +997,12 @@ function updateSubmission(){
   const n=jobs().filter(t=>t.status==='suggested'&&selected.has(t.id)).length;
   b.disabled=!n;count.textContent=n+' selected';
 }
+function canPlan(t,area){return !t.repeat&&t.status===(area==='inbox'?'review':'open');}
 function pendingPlans(area,today=OW.dateKey()){
   const {id}=route();
   return jobs().filter(t=>(area==='tags'
     ?id&&t.tags?.some(tag=>OW.tagKey(tag)===id)
-    :t.area===area)&&t.status==='open'&&!t.repeat&&!OW.isToday(t,today)&&pickedToday.has(t.id));
+    :area==='inbox'?inboxCategory==='all'||t.area===inboxCategory:t.area===area)&&canPlan(t,area)&&!OW.isToday(t,today)&&pickedToday.has(t.id));
 }
 function updatePlanBar(area){
   const button=$('#submitPlan'), count=$('#planCount');if(!button||!count)return;
@@ -996,7 +1012,7 @@ function updatePlanBar(area){
 async function submitPlan(area){
   if(!writable())return;const today=OW.dateKey(), batch=pendingPlans(area,today);
   if(!batch.length)return;
-  if(await save(batch.map(t=>({id:t.id,patch:{plan:today}})),undefined,batch.length===1?'1 task added to Today.':batch.length+' tasks added to Today.')){
+  if(await save(batch.map(t=>({id:t.id,patch:{plan:today,...(area==='inbox'?{status:'open'}:{})}})),undefined,batch.length===1?'1 task added to Today.':batch.length+' tasks added to Today.')){
     for(const t of batch)pickedToday.delete(t.id);
     timelineOffset=0;go('today');if(mode==='live')void refresh(false);
   }
@@ -1052,17 +1068,17 @@ function inboxView(all,today){
   const root=elm('div','inbox-content');
   root.append(header('','Task inbox','today','← Today',btn('muted-button','Recent changes',()=>go('recent'))),btn('quiet inbox-import','Paste jobs from chat',openChatImport),elm('p','subtle inbox-intro','Brief suggestions stay here until you keep them or add them to Today.'),suggestionReview(newJobs,today));
   const matched=older.filter(t=>inboxCategory==='all'||t.area===inboxCategory);
-  const section=list('Older jobs to check',matched,{today,scope:'inbox',historical:true,empty:older.length?'None in this section.':'No older jobs to check.'});
+  const section=list('Older jobs to check',matched,{today,scope:'inbox',historical:true,planning:true,empty:older.length?'None in this section.':'No older jobs to check.'});
   const head=section.querySelector('.list-head');
   if(older.length){
-    head.append(elm('p','subtle','From the old register. These aren’t on Today or your active lists unless you keep them.'));
+    head.append(elm('p','subtle','Missed or older jobs. Tick the ones you want back on Today, then tap Add selected to Today.'));
     const filter=elm('label','inbox-filter','Show '), select=elm('select','');
     for(const id of ['all',...OW.AREAS]){const option=elm('option','',id==='all'?'All sections':label(id));option.value=id;select.append(option);}
     select.value=inboxCategory;
     select.addEventListener('change',()=>{inboxCategory=select.value;render();$('.inbox-filter select')?.focus();});
     filter.append(select);head.append(filter);
   }
-  root.append(section);return root;
+  root.append(section);if(matched.some(t=>canPlan(t,'inbox')))root.append(planBar('inbox'));return root;
 }
 function header(view,title,back='today',backText='← Today',button=null){
   const h=elm('section','subhead '+view),row=elm('div','section-head');
@@ -1409,7 +1425,7 @@ function render(){
   if(view==='habits'){root.append(habitsView(today));return;}
   if(view==='manage-habits'){root.append(header('personal','Manage habits','habits','← Habits'),manageHabits());return;}
   if(view==='recent'){root.append(recentView());return;}
-  if(view==='inbox'){root.append(inboxView(all,today));updateSubmission();return;}
+  if(view==='inbox'){root.append(inboxView(all,today));updateSubmission();updatePlanBar('inbox');return;}
   if(view==='recurring'){
     root.append(header('','Recurring tasks'),list('Repeat schedules',all.filter(t=>t.repeat&&!['dismissed','done'].includes(t.status)).sort(OW.compare),{today,scheduled:true,empty:'No recurring tasks. Use Add task to make one.'}));return;
   }

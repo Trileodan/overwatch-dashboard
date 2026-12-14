@@ -802,7 +802,8 @@ function dayTimeline(today,isTomorrow=false){
 }
 function sections(){
   const n=elm('nav','section-buttons');n.setAttribute('aria-label','Open a section');
-  const icons={home:'⌂',personal:'✦'}, counts=OW.sectionJobCounts(jobs());
+  const icons={home:'⌂',personal:'✦'}, counts=OW.sectionJobCounts(jobs().filter(t=>!t.repeat));
+  const total=Object.values(counts).reduce((sum,n)=>sum+n,0);
   for(const area of OW.AREAS){
     const b=btn('section-button '+area,'',()=>go(area)),icon=elm('span','section-icon',icons[area]);
     icon.setAttribute('aria-hidden','true');
@@ -816,7 +817,9 @@ function sections(){
     const arrow=elm('span','arrow','›');arrow.setAttribute('aria-hidden','true');
     b.append(icon,words,arrow);n.append(b);
   }
-  return n;
+  const group=elm('div','dashboard-sections');
+  group.append(n,elm('p','subtle','Total tasks: '+total));
+  return group;
 }
 const urgencyNames={1:'Whenever',2:'Low',3:'Normal',4:'High',5:'Urgent'};
 function urgencyTone(u){return 'urgency-'+u;}
@@ -845,7 +848,7 @@ async function resolveInbox(t,keep){
   const ok=await change(t,{status:keep?'open':'dismissed',plan:''},keep?'Kept in '+label(t.area)+'. Not added to Today.':'Dismissed. Not added to your jobs.');
   if(ok&&!keep)offerUndo('Task dismissed.',()=>change(t,{status:t.status,plan:t.plan||''},'Restored to the inbox.'));
 }
-function taskRow(t,{candidate=false,historical=false,scheduled=false,planning=false,scope='today',today=OW.dateKey(),sortable=false}={}){
+function taskRow(t,{candidate=false,historical=false,scheduled=false,planning=false,scope='today',today=OW.dateKey(),sortable=false,manageRepeat=false}={}){
   const row=elm('div','row '+t.area+(t.status==='done'?' done':''));row.dataset.task=t.id;if(candidate||historical)row.classList.add('inbox-row');
   if(candidate){
     const b=elm('input','');b.type='checkbox';b.checked=selected.has(t.id);b.setAttribute('aria-label','Select '+t.title);
@@ -892,6 +895,16 @@ function taskRow(t,{candidate=false,historical=false,scheduled=false,planning=fa
     const done=btn('quiet finish',t.status==='done'?'↶':'✓',()=>toggle(t));
     done.setAttribute('aria-label',(t.status==='done'?'Reopen ':'Complete ')+t.title+(t.occurrence?' · '+detailDate.format(dateAt(t.occurrence)):''));
     done.title=t.status==='done'?'Reopen':'Complete';end.append(done);
+  }
+  if(manageRepeat&&t.repeat){
+    const remove=btn('quiet','Delete',async()=>{
+      if(!window.confirm('Delete the recurring task “'+t.title+'”? This stops the whole series.'))return;
+      remove.disabled=true;
+      const ok=await change(t,{status:'dismissed'},'Recurring task deleted.');
+      if(ok)offerUndo('Recurring task deleted.',()=>change(t,{status:t.status},'Recurring task restored.'));
+      else remove.disabled=false;
+    });
+    remove.setAttribute('aria-label','Delete recurring task: '+t.title);end.append(remove);
   }
   if(end.childElementCount)row.append(end);
   if(sortable){const handle=btn('reorder-handle','⠿',()=>{});handle.setAttribute('aria-label','Reorder '+t.title+' (Up or Down arrow)');handle.title='Hold and drag to reorder';row.prepend(handle);}
@@ -1427,7 +1440,7 @@ function render(){
   if(view==='recent'){root.append(recentView());return;}
   if(view==='inbox'){root.append(inboxView(all,today));updateSubmission();updatePlanBar('inbox');return;}
   if(view==='recurring'){
-    root.append(header('','Recurring tasks'),list('Repeat schedules',all.filter(t=>t.repeat&&!['dismissed','done'].includes(t.status)).sort(OW.compare),{today,scheduled:true,empty:'No recurring tasks. Use Add task to make one.'}));return;
+    root.append(header('','Recurring tasks'),list('Repeat schedules',all.filter(t=>t.repeat&&!['dismissed','done'].includes(t.status)).sort(OW.compare),{today,scheduled:true,manageRepeat:true,empty:'No recurring tasks. Use Add task to make one.'}));return;
   }
   if(view==='calendar'){
     root.append(header('','Calendar'));

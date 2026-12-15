@@ -155,8 +155,8 @@ footer{gap:7px;flex-wrap:wrap}.footer-tools{display:flex;align-items:center;gap:
 
 /* Dashboard and debrief goal counters */
 .today-actions{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center}
-.today-actions .inbox-link{justify-self:start;max-width:100%;overflow-wrap:anywhere}
-.today-actions .primary{justify-self:end;width:auto;max-width:100%;white-space:nowrap}
+.today-actions .inbox-link{overflow-wrap:anywhere}
+.today-actions .primary{white-space:nowrap}
 .task-metric{display:grid;justify-items:center;gap:3px;min-width:0;padding:7px 13px;border:1px solid var(--metric-line);border-radius:12px;background:var(--metric-bg);color:var(--metric-ink);line-height:1.1}
 .task-metric--backlog{--metric-bg:#ede8ff;--metric-ink:#37217a;--metric-line:#cec0f5}
 .task-metric--complete{--metric-bg:#e2f5e9;--metric-ink:#174930;--metric-line:#b6ddc6;flex:0 0 auto}
@@ -167,4 +167,4 @@ footer{gap:7px;flex-wrap:wrap}.footer-tools{display:flex;align-items:center;gap:
 
 /* Keep all three dashboard controls aligned at equal height. */
 .today-actions{align-items:stretch}
-.today-actions .inbox-link,.today-actions .primary{align-self:stretch;min-height:58px}
+.today-actions .inbox-link,.today-actions .primary{place-self:stretch;width:100%;min-width:0;min-height:58px}

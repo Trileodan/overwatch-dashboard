@@ -164,3 +164,7 @@ footer{gap:7px;flex-wrap:wrap}.footer-tools{display:flex;align-items:center;gap:
 .task-metric-value{font-size:clamp(1.55rem,5.5vw,2.3rem);font-weight:870;font-variant-numeric:tabular-nums;letter-spacing:-.045em;line-height:1}
 .debrief-heading .section-head{align-items:center}
 @media(max-width:480px){.task-metric{padding-inline:8px}.today-actions .primary,.today-actions .inbox-link{padding-inline:7px;font-size:.82rem}.debrief-heading h1{font-size:clamp(1.65rem,6vw,2rem)}}
+
+/* Keep all three dashboard controls aligned at equal height. */
+.today-actions{align-items:stretch}
+.today-actions .inbox-link,.today-actions .primary{align-self:stretch;min-height:58px}

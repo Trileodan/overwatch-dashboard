@@ -800,6 +800,13 @@ function dayTimeline(today,isTomorrow=false){
   grid.append(rules,track);if(!isTomorrow){track.append(elm('span','time-fill'));grid.append(elm('div','cursor'));}grid.append(tick);const timesHelp=blockRail(today,track);p.append(allday,grid,tooltip);if(timesHelp)p.append(timesHelp);
   return p;
 }
+function taskMetric(title,value,tone,detail){
+  const card=elm('div','task-metric task-metric--'+tone);
+  const copy=elm('div','task-metric-copy');
+  copy.append(elm('p','task-metric-label',title),elm('p','task-metric-detail',detail));
+  card.append(copy,elm('strong','task-metric-value',String(value)));
+  return card;
+}
 function sections(){
   const n=elm('nav','section-buttons');n.setAttribute('aria-label','Open a section');
   const icons={home:'⌂',personal:'✦'}, counts=OW.sectionJobCounts(jobs().filter(t=>!t.repeat));
@@ -818,7 +825,7 @@ function sections(){
     b.append(icon,words,arrow);n.append(b);
   }
   const group=elm('div','dashboard-sections');
-  group.append(n,elm('p','subtle','Total tasks: '+total));
+  group.append(n,taskMetric('Total tasks',total,'backlog','Open one-off tasks · lower is better'));
   return group;
 }
 const urgencyNames={1:'Whenever',2:'Low',3:'Normal',4:'High',5:'Urgent'};
@@ -1400,7 +1407,7 @@ function renderDebrief(root,all,today){
   const planned=(day,focus)=>OW.orderToday(all.filter(t=>OW.isToday(t,day)),focus,OW.dayOrders([OW.HEADER,...todayOrderRows],day),today,tagConfig.wfh);
   const heading=header('','End-of-day debrief');
   heading.append(elm('p','subtle',longDate.format(dateAt(today))));
-  root.append(heading,
+  root.append(heading,taskMetric('Completed today',completed.length,'complete','Tasks you finished today'),
     list('Completed today',completed,{today,scheduled:true,empty:'No tasks completed today.'}),
     list('Unfinished today',planned(today,renderedFocus),{today,scheduled:true,empty:'Nothing left on Today.'}),
     list('To do tomorrow',planned(tomorrow,''),{today,scheduled:true,empty:'Nothing planned tomorrow.'}));

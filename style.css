@@ -152,3 +152,13 @@ footer{gap:7px;flex-wrap:wrap}.footer-tools{display:flex;align-items:center;gap:
 
 .calendar-list-head{display:flex;align-items:center;justify-content:space-between;gap:8px}.calendar-copy{min-height:42px;flex-shrink:0;font-size:.78rem}
 @media(max-width:420px){.calendar-copy{padding-inline:7px}}
+
+/* Dashboard and debrief goal counters */
+.task-metric{display:flex;align-items:center;justify-content:space-between;gap:16px;min-width:0;padding:12px 18px;margin:0 0 14px;border:1px solid var(--metric-line);border-radius:15px;background:var(--metric-bg);color:var(--metric-ink)}
+.task-metric--backlog{--metric-bg:#ede8ff;--metric-ink:#37217a;--metric-line:#cec0f5;margin-top:4px}
+.task-metric--complete{--metric-bg:#e2f5e9;--metric-ink:#174930;--metric-line:#b6ddc6}
+.task-metric-copy{min-width:0}
+.task-metric-label{font-size:.94rem;font-weight:830}
+.task-metric-detail{margin-top:2px;font-size:.78rem;color:var(--metric-ink);overflow-wrap:anywhere}
+.task-metric-value{flex:0 0 auto;font-size:clamp(1.95rem,5.5vw,2.65rem);font-weight:870;font-variant-numeric:tabular-nums;letter-spacing:-.055em;line-height:1}
+@media(max-width:480px){.task-metric{gap:10px;padding:11px 13px}}

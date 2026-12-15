@@ -800,17 +800,14 @@ function dayTimeline(today,isTomorrow=false){
   grid.append(rules,track);if(!isTomorrow){track.append(elm('span','time-fill'));grid.append(elm('div','cursor'));}grid.append(tick);const timesHelp=blockRail(today,track);p.append(allday,grid,tooltip);if(timesHelp)p.append(timesHelp);
   return p;
 }
-function taskMetric(title,value,tone,detail){
+function taskMetric(title,value,tone){
   const card=elm('div','task-metric task-metric--'+tone);
-  const copy=elm('div','task-metric-copy');
-  copy.append(elm('p','task-metric-label',title),elm('p','task-metric-detail',detail));
-  card.append(copy,elm('strong','task-metric-value',String(value)));
+  card.append(elm('p','task-metric-label',title),elm('strong','task-metric-value',String(value)));
   return card;
 }
-function sections(){
+function sections(counts){
   const n=elm('nav','section-buttons');n.setAttribute('aria-label','Open a section');
-  const icons={home:'⌂',personal:'✦'}, counts=OW.sectionJobCounts(jobs().filter(t=>!t.repeat));
-  const total=Object.values(counts).reduce((sum,n)=>sum+n,0);
+  const icons={home:'⌂',personal:'✦'};
   for(const area of OW.AREAS){
     const b=btn('section-button '+area,'',()=>go(area)),icon=elm('span','section-icon',icons[area]);
     icon.setAttribute('aria-hidden','true');
@@ -824,9 +821,7 @@ function sections(){
     const arrow=elm('span','arrow','›');arrow.setAttribute('aria-hidden','true');
     b.append(icon,words,arrow);n.append(b);
   }
-  const group=elm('div','dashboard-sections');
-  group.append(n,taskMetric('Total tasks',total,'backlog','Open one-off tasks · lower is better'));
-  return group;
+  return n;
 }
 const urgencyNames={1:'Whenever',2:'Low',3:'Normal',4:'High',5:'Urgent'};
 function urgencyTone(u){return 'urgency-'+u;}
@@ -1405,9 +1400,9 @@ function renderDebrief(root,all,today){
   const tomorrow=nextDay(today);
   const completed=OW.archiveRows(all,today).filter(t=>t.doneOn===today&&(!t.occurrence||t.status==='done'&&all.find(x=>x.id===t.id)?.status!=='dismissed')).sort((a,b)=>String(b.updated).localeCompare(String(a.updated))||a.title.localeCompare(b.title));
   const planned=(day,focus)=>OW.orderToday(all.filter(t=>OW.isToday(t,day)),focus,OW.dayOrders([OW.HEADER,...todayOrderRows],day),today,tagConfig.wfh);
-  const heading=header('','End-of-day debrief');
+  const heading=header('debrief-heading','End-of-day debrief','today','← Today',taskMetric('Completed today',completed.length,'complete'));
   heading.append(elm('p','subtle',longDate.format(dateAt(today))));
-  root.append(heading,taskMetric('Completed today',completed.length,'complete','Tasks you finished today'),
+  root.append(heading,
     list('Completed today',completed,{today,scheduled:true,empty:'No tasks completed today.'}),
     list('Unfinished today',planned(today,renderedFocus),{today,scheduled:true,empty:'Nothing left on Today.'}),
     list('To do tomorrow',planned(tomorrow,''),{today,scheduled:true,empty:'Nothing planned tomorrow.'}));
@@ -1432,11 +1427,13 @@ function render(){
     const actions=elm('div','today-actions');
     const incoming=all.filter(t=>t.status==='suggested').length, older=all.filter(t=>t.status==='review').length;
     const inbox=btn('muted-button inbox-link',incoming?'Task inbox · '+incoming+' new':older?'Task inbox · '+older+' to check':'Task inbox',()=>go('inbox'));
-    actions.append(inbox,add);
+    const counts=OW.sectionJobCounts(all.filter(t=>!t.repeat));
+    const total=Object.values(counts).reduce((sum,n)=>sum+n,0);
+    actions.append(inbox,taskMetric('Total Tasks',total,'backlog'),add);
     const tomorrow=!!timelineOffset, shownDay=tomorrow?nextDay(today):today;
     const order=OW.dayOrders([OW.HEADER,...todayOrderRows],shownDay);
     const planned=OW.orderToday(all.filter(t=>OW.isToday(t,shownDay)),tomorrow?'':renderedFocus,order,today,tagConfig.wfh);
-    root.append(dayTimeline(shownDay,tomorrow),actions,sections(),list(tomorrow?'To do tomorrow':'To do today',planned,
+    root.append(dayTimeline(shownDay,tomorrow),actions,sections(counts),list(tomorrow?'To do tomorrow':'To do today',planned,
       {today,sortable:!tomorrow,scheduled:tomorrow,button:!tomorrow?btn('muted-button','Debrief',()=>go('debrief')):null,empty:tomorrow?'Nothing planned tomorrow.':'Nothing planned today.'}));
     updateClock();return;
   }

@@ -155,7 +155,7 @@ footer{gap:7px;flex-wrap:wrap}.footer-tools{display:flex;align-items:center;gap:
 
 /* Dashboard and debrief goal counters */
 .today-actions{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center}
-.today-actions .inbox-link{overflow-wrap:anywhere}
+.today-actions .inbox-link{text-align:center;overflow-wrap:anywhere}
 .today-actions .primary{white-space:nowrap}
 .task-metric{display:grid;justify-items:center;gap:3px;min-width:0;padding:7px 13px;border:1px solid var(--metric-line);border-radius:12px;background:var(--metric-bg);color:var(--metric-ink);line-height:1.1}
 .task-metric--backlog{--metric-bg:#ede8ff;--metric-ink:#37217a;--metric-line:#cec0f5}

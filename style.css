@@ -168,3 +168,19 @@ footer{gap:7px;flex-wrap:wrap}.footer-tools{display:flex;align-items:center;gap:
 /* Keep all three dashboard controls aligned at equal height. */
 .today-actions{align-items:stretch}
 .today-actions .inbox-link,.today-actions .primary{place-self:stretch;width:100%;min-width:0;min-height:58px}
+
+/* Task dependencies and direct recurring-series management. */
+.blocker-panel,.blocker-picker{display:grid;gap:8px;min-width:0}
+.blocker-panel{padding:10px;border:1px solid #ead1d1;border-radius:10px;background:#fff6f6}
+.blocker-panel[hidden]{display:none}
+.blocker-caption{margin:0;font-size:.83rem;font-weight:750;overflow-wrap:anywhere}
+.blocker-results{display:grid;gap:5px;max-height:13rem;overflow-y:auto}
+.blocker-result{display:grid;gap:2px;text-align:left;white-space:normal;overflow-wrap:anywhere}
+.blocker-link{padding:4px 7px;border:1px solid #e4bebf;border-radius:8px;background:#fff1f2;color:#7f333a;text-align:left;overflow-wrap:anywhere;max-width:100%;font-size:inherit;font-weight:750}
+.blocker-ready{background:#e8f6ec;color:#215836;border-color:#bbdcc6}
+.blocker-resume{padding:5px 8px;font-size:inherit}
+.blocked-overview{margin-bottom:14px}
+.repeat-controls{display:flex;align-items:center;flex-wrap:wrap;gap:5px;margin-top:6px}
+.repeat-delete{border-color:#e4bebf;background:#fff1f2;color:#8d2f39;min-height:40px;padding:7px 11px}
+
+.check-in-field{grid-column:1/-1}

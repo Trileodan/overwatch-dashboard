@@ -104,9 +104,12 @@ const OW = (() => {
     if (STATUSES.includes(input.status)) out.status=input.status;
     if (PRIORITIES.includes(input.priority)) out.priority=input.priority;
     if (validDate(input.due)||input.due==='') out.due=input.due;
+    if (validDate(input.checkIn)||input.checkIn==='') out.checkIn=input.checkIn;
+    if (validDate(input.checkedThrough)||input.checkedThrough==='') out.checkedThrough=input.checkedThrough;
     if (Number.isInteger(input.urgency) && input.urgency>=1 && input.urgency<=5) out.urgency=input.urgency;
     if (input.kind==='project'||input.kind==='task') out.kind=input.kind;
     if (input.project===''||keyRE.test(input.project||'')&&typeof input.project==='string') out.project=input.project;
+    if (typeof input.blockedBy==='string'&&(input.blockedBy===''||keyRE.test(input.blockedBy))) out.blockedBy=input.blockedBy;
     if (validDate(input.plan)||input.plan==='') out.plan=input.plan;
     if(typeof input.assignee==='string')out.assignee=cleanPerson(input.assignee);
     if(input.repeat===null)out.repeat=null;
@@ -139,7 +142,7 @@ const OW = (() => {
       if (!Object.keys(patch).length) continue;
       const previous=tasks.get(id);
       if (!previous && (!patch.title || !patch.area)) continue;
-      const task={kind:'task',status:'open',priority:'normal',plan:'',project:'',due:'',notes:'',doneOn:'',...previous,...patch,id,updated:at||''};
+      const task={kind:'task',status:'open',priority:'normal',plan:'',project:'',due:'',checkIn:'',checkedThrough:'',notes:'',doneOn:'',...previous,...patch,id,updated:at||''};
       if(patch.repeatDone){
         task.repeatDone={...previous?.repeatDone};
         for(const [d,done] of Object.entries(patch.repeatDone)){if(done)task.repeatDone[d]=true;else delete task.repeatDone[d];}
@@ -280,6 +283,10 @@ const OW = (() => {
   function isRepeatOccurrence(t,day=dateKey()){
     return !!t.repeat&&(repeatDay(t.repeat,day)||t.due===day)&&!t.repeatDone?.[day];
   }
+  function delegationCheck(t,day=dateKey(),includeOverdue=false){
+    if(t.kind==='project'||t.status!=='delegated')return '';
+    return [t.checkIn,t.due].filter(d=>validDate(d)&&d>(t.checkedThrough||'')&&(includeOverdue?d<=day:d===day)).sort().pop()||'';
+  }
   function isToday(t,today=dateKey()){
     return t.kind!=='project'&&t.status==='open'&&
       (t.repeat?isRepeatOccurrence(t,today):t.plan===today||t.due===today);
@@ -305,6 +312,6 @@ const OW = (() => {
   function patchFor(old,desired) {
     const patch=clean(desired);return Object.fromEntries(Object.entries(patch).filter(([k,v])=>!old||(k==='repeat'?JSON.stringify(old.repeat??null)!==JSON.stringify(v):k==='tags'?JSON.stringify(old.tags??[])!==JSON.stringify(v):old[k]!==v)));
   }
-  return {HEADER,AREAS,STATUSES,PRIORITIES,TZ,dateKey,validDate,clean,fold,urgency,effectiveUrgency,compare,isToday,isRepeatOccurrence,archived,minuteOfDay,startOfDay,patchFor,BLOCK_ID,dayIndex,cleanBlocks,schedule,activeArea,compareForPeriod,PEOPLE_ID,DEFAULT_PEOPLE,cleanPerson,people,repeatRule,repeatDay,nextRepeat,archiveRows,compareToday,ORDER_ID,dayOrders,orderToday,sectionJobCounts,recent,habits,HABIT_ID,HABIT_OPTIONS_ID,habitOptions,habitName,habitEntry,addDays,weekStart,STARTER_TAGS,TAGS_ID,tagSettings,tagName,tagKey,cleanTags};
+  return {HEADER,AREAS,STATUSES,PRIORITIES,TZ,dateKey,validDate,clean,fold,urgency,effectiveUrgency,compare,isToday,delegationCheck,isRepeatOccurrence,archived,minuteOfDay,startOfDay,patchFor,BLOCK_ID,dayIndex,cleanBlocks,schedule,activeArea,compareForPeriod,PEOPLE_ID,DEFAULT_PEOPLE,cleanPerson,people,repeatRule,repeatDay,nextRepeat,archiveRows,compareToday,ORDER_ID,dayOrders,orderToday,sectionJobCounts,recent,habits,HABIT_ID,HABIT_OPTIONS_ID,habitOptions,habitName,habitEntry,addDays,weekStart,STARTER_TAGS,TAGS_ID,tagSettings,tagName,tagKey,cleanTags};
 })();
 if(typeof module!=='undefined') module.exports=OW;

@@ -15,7 +15,7 @@ function btn(cls,txt,action){const b=elm('button',cls,txt);b.type='button';b.add
 function dateAt(d){return new Date(d+'T12:00:00Z');}
 function nextDay(day){return new Date(+dateAt(day)+864e5).toISOString().slice(0,10);}
 function label(s){return {work:'Work',home:'Home',personal:'Personal',wfh:'Work from home',open:'To do',waiting:'Blocked',delegated:'Delegated',review:'Needs a check',done:'Completed'}[s]||s;}
-function route(){const [raw,id]=location.hash.slice(1).split('/');const view=['today','archive','calendar','inbox','recurring','habits','manage-habits','manage-tags','recent','tags','debrief',...OW.AREAS].includes(raw)?raw:'today';if(view==='tags'){try{return {view,id:OW.tagKey(decodeURIComponent(id||''))};}catch{return {view,id:''};}}return {view,id:OW.AREAS.includes(view)&&/^[A-Za-z0-9_-]{1,100}$/.test(id||'')?id:''};}
+function route(){const [raw,id]=location.hash.slice(1).split('/');const view=['today','archive','calendar','inbox','blocked','recurring','habits','manage-habits','manage-tags','recent','tags','debrief',...OW.AREAS].includes(raw)?raw:'today';if(view==='tags'){try{return {view,id:OW.tagKey(decodeURIComponent(id||''))};}catch{return {view,id:''};}}return {view,id:OW.AREAS.includes(view)&&/^[A-Za-z0-9_-]{1,100}$/.test(id||'')?id:''};}
 function go(view,id=''){const hash='#'+view+(id?'/'+id:'');if(location.hash!==hash)location.hash=hash;else render();}
 function projectList(area){return tasks.filter(t=>t.kind==='project'&&t.area===area&&t.status!=='dismissed').sort(OW.compare);}
 function projectsFor(area){return projectList(area);}
@@ -296,8 +296,9 @@ function ownerOptions(chosen='',previous=''){
 function showStatusFields(focus=false){
   const state=form.elements.status.value, delegated=state==='delegated';
   $('#assignment').hidden=!delegated;
+  drawEditBlocker();
   if(delegated&&focus){ownerOptions(form.elements.assignee.value,editBase?.assignee);form.elements.assignee.focus();}
-  const help={suggested:'New and not accepted yet. Review it in Task inbox.',review:'Older or unverified. Check if it still needs doing.',delegated:'Records who owns the next step. It doesn’t send them a message.'}[state]||'';
+  const help={suggested:'New and not accepted yet. Review it in Task inbox.',review:'Older or unverified. Check if it still needs doing.',delegated:'Check-ins and deadlines show on your dashboard. No message is sent.'}[state]||'';
   const hint=$('#statusHelp');hint.textContent=help;hint.hidden=!help;
 }
 function showRepeatFields(){
@@ -349,9 +350,88 @@ function tagFields(values,onChange,{open=false}={}){
   input.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();add();}});
   entry.append(input,btn('muted-button','Add tag',add));panel.append(summary,choices,entry,msg);update();return panel;
 }
-let editTags=[];
+let editTags=[], editBlocker='', editBlockerBatch=[];
+const activeBlockerStates=['open','waiting','delegated','review'];
+function setupBlockerValid(parentId,id,staged=[]){
+  if(!id||id===parentId)return false;
+  const byId=new Map([...jobs(),...staged.map(c=>({...c.patch,id:c.id}))].map(t=>[t.id,t]));
+  const target=byId.get(id);
+  if(!target||target.repeat||!activeBlockerStates.includes(target.status))return false;
+  const seen=new Set([parentId]);
+  for(let t=target;t; t=t.status==='waiting'?byId.get(t.blockedBy):null){
+    if(seen.has(t.id))return false;
+    seen.add(t.id);
+  }
+  return true;
+}
+function batchBlockerValid(parentId,id,staged){
+  return setupBlockerValid(parentId,id,staged)&&staged.every(c=>c.patch.status!=='waiting'||setupBlockerValid(c.id,c.patch.blockedBy,staged));
+}
+function blockerLabel(task){
+  const blocker=jobs().find(t=>t.id===task.blockedBy);
+  if(!task.blockedBy)return {caption:'Link a blocker'};
+  if(!blocker||blocker.status==='dismissed'||blocker.repeat)return {caption:'Blocker unavailable · relink'};
+  return {blocker,caption:(blocker.status==='done'?'Blocker complete: ':'Waiting on: ')+blocker.title};
+}
+function blockerPicker(parentIds,choose,create,caption=''){
+  const panel=elm('div','blocker-picker'), search=elm('input'), results=elm('div','blocker-results');
+  search.type='search';search.placeholder='Search existing tasks';search.setAttribute('aria-label','Search existing tasks');
+  results.setAttribute('aria-label','Matching tasks');
+  function draw(){
+    const words=search.value.trim().toLocaleLowerCase('en-GB').split(/\s+/);
+    const matches=jobs().filter(t=>parentIds.every(id=>setupBlockerValid(id,t.id))&&words.every(w=>(t.title+' '+label(t.area)+' '+(projectFor(t)?.title||'')).toLocaleLowerCase('en-GB').includes(w))).sort(OW.compare);
+    results.replaceChildren();
+    for(const t of matches.slice(0,24)){
+      const pick=btn('muted-button blocker-result','',()=>choose(t));
+      pick.append(elm('span','',t.title),elm('small','subtle',label(t.area)+(projectFor(t)?' · '+projectFor(t).title:'')));
+      results.append(pick);
+    }
+    if(!matches.length)results.append(elm('p','subtle','No matching one-off tasks.'));
+    else if(matches.length>24)results.append(elm('p','subtle','Search for more matches.'));
+  }
+  search.addEventListener('input',draw);search.addEventListener('keydown',e=>{if(e.key==='Enter')e.preventDefault();});
+  if(caption)panel.append(elm('p','blocker-caption',caption));
+  panel.append(btn('primary blocker-new','＋ Create blocker task',create),search,results);draw();return panel;
+}
+function drawEditBlocker(){
+  const panel=$('#blockerEditor');panel.hidden=form.elements.status.value!=='waiting';panel.replaceChildren();
+  if(panel.hidden||!editBase)return;
+  const pending=editBlockerBatch.find(c=>c.id===editBlocker);
+  const linked=pending?'Waiting on: '+pending.patch.title:editBlocker?blockerLabel({blockedBy:editBlocker}).caption:'';
+  function showPicker(){
+    panel.replaceChildren(blockerPicker([editBase.id],t=>{
+      editBlocker=t.id;editBlockerBatch=[];drawEditBlocker();queueTaskEdit();
+    },()=>{
+      const parent=editBase.id, rev=generation;
+      startBlockerWizard({area:form.elements.area.value,project:form.elements.project.value},(id,batch)=>{
+        if(editor.open&&editBase?.id===parent&&generation===rev){editBlocker=id;editBlockerBatch=batch;drawEditBlocker();queueTaskEdit();}
+      });
+    },linked));
+  }
+  if(!editBlocker){showPicker();return;}
+  panel.append(elm('p','blocker-caption',linked),btn('muted-button','Change blocker',showPicker));
+}
+
 const quick=$('#quickTask'), quickBody=$('#quickBody'), quickTitle=$('#quickTitle'), quickBack=$('#quickBack'), quickProgress=$('#quickProgress');
-let quickDraft=null, quickStack=[], quickStep='', quickSaving=false, quickMonth='';
+let quickDraft=null, quickStack=[], quickStep='', quickSaving=false, quickMonth='', quickParents=[];
+function startBlockerWizard(parent,onDone){
+  if(!writable())return;
+  if(quick.open)quickParents.push({draft:quickDraft,stack:quickStack,step:quickStep,month:quickMonth});
+  quickDraft={id:crypto.randomUUID(),baseView:parent.area,baseProject:parent.project,title:'',notes:'',due:'',area:parent.area,project:parent.project,urgency:3,status:'open',assignee:'',tags:[],plan:'',freq:'',days:[],repeatStart:OW.dateKey(),onBlockerDone:onDone};
+  quickStack=[];quickStep='details';quickMonth='';drawQuick(false);
+  if(!quick.open)quick.showModal();
+  $('#quickTaskName').focus();
+}
+function restoreQuickParent(){
+  const p=quickParents.pop();
+  if(!p){quick.close();quickDraft=null;return;}
+  quickDraft=p.draft;quickStack=p.stack;quickStep=p.step;quickMonth=p.month;drawQuick();
+}
+function cancelQuick(){
+  if(quickSaving)return;
+  if(quickParents.length)restoreQuickParent();else quick.close();
+}
+
 function openQuickTask(suggestion=null){
   if(!writable()||quick.open)return;
   const {view,id}=route();
@@ -362,7 +442,7 @@ function openQuickTask(suggestion=null){
     Object.assign(quickDraft,{id:current.id,suggestion:true,generation,updated:current.updated,title:current.title,notes:current.notes,due:current.due,area:current.area,
       project:projectList(current.area).some(p=>p.id===current.project)?current.project:'',urgency:OW.urgency(current),tags:OW.cleanTags(current.tags)});
   }
-  quickStack=[];quickMonth='';quickStep='details';drawQuick(false);quick.showModal();$('#quickTaskName').focus();
+  quickParents=[];quickStack=[];quickMonth='';quickStep='details';drawQuick(false);quick.showModal();$('#quickTaskName').focus();
 }
 function quickNext(step){
   quickStack.push(quickStep);quickStep=step;quickMonth='';
@@ -406,9 +486,10 @@ function quickDate(value,select,{min='',caption='Pick a day'}={}){
 }
 function quickStatus(state){
   quickDraft.status=state;
-  if(state==='delegated')quickNext('person');
+  if(state==='waiting')quickNext('blocker');
+  else if(state==='delegated')quickNext('person');
   else if(state==='done')quickNext('finishDone');
-  else quickNext('repeat');
+  else quickNext(quickDraft.onBlockerDone?'today':'repeat');
 }
 async function finishQuick(){
   const d=quickDraft;if(!d||quickSaving)return;
@@ -416,25 +497,39 @@ async function finishQuick(){
   if(d.freq&&!repeat){$('#quickError').textContent='Choose a repeat day.';return;}
   const current=d.suggestion&&jobs().find(t=>t.id===d.id&&t.status==='suggested');
   if(d.suggestion&&(!current||d.generation!==generation||d.updated!==current.updated)){$('#quickError').textContent='This suggestion changed. Close and reopen it to continue.';return;}
+  if(d.status==='delegated'&&!OW.validDate(d.checkIn)&&!OW.validDate(d.due)){
+    quickNext('checkIn');return;
+  }
   const source=current&&sourceFrom(current.notes||'');
   let notes=d.notes;
   if(source&&sourceFrom(notes)?.url!==source.url){
     const citation='Source: '+source.url;
     notes=notes.slice(0,Math.max(0,1398-citation.length)).trimEnd()+'\n\n'+citation;
   }
-  const patch=OW.clean({title:d.title,notes,due:d.due,area:d.area,project:d.project,urgency:d.urgency,status:d.status,tags:d.tags,assignee:d.status==='delegated'?d.assignee:'',plan:repeat?'':d.plan,...(repeat?{repeat}:current?.repeat?{repeat:null}:{}),...(d.status==='done'?{doneOn:OW.dateKey(),doneFrom:'open'}:{})});
+  const patch=OW.clean({title:d.title,notes,due:d.due,area:d.area,project:d.project,urgency:d.urgency,status:d.status,tags:d.tags,assignee:d.status==='delegated'?d.assignee:'',...(d.status==='delegated'?{checkIn:d.checkIn||'',checkedThrough:''}:{}),plan:repeat?'':d.plan,...(repeat?{repeat}:current?.repeat?{repeat:null}:{}),...(d.status==='done'?{doneOn:OW.dateKey(),doneFrom:'open'}:{})});
   if(d.project&&!projectList(d.area).some(p=>p.id===d.project)){d.project='';quickNext('project');$('#quickError').textContent='That project is no longer available.';return;}
+  const batch=d.status==='waiting'?[...(d.blockerBatch||[])]:[];
+  if(d.status==='waiting'){
+    if(!batchBlockerValid(d.id,d.blockedBy,batch)){
+      quickNext('blocker');$('#quickError').textContent='Choose an unfinished one-off blocker task.';return;
+    }
+    patch.blockedBy=d.blockedBy;
+  }
+  batch.push({id:d.id,patch});
+  if(d.onBlockerDone){
+    const done=d.onBlockerDone;restoreQuickParent();done(d.id,batch);return;
+  }
   quickSaving=true;
   const error=$('#quickError');
   try{
-    const ok=await save([{id:d.id,patch}],msg=>error.textContent=msg,d.suggestion?'Task kept.':'Task added.');
+    const ok=await save(batch,msg=>error.textContent=msg,d.suggestion?'Task kept.':'Task added.');
     if(ok){if(d.suggestion){selected.delete(d.id);updateSubmission();}quick.close();quickDraft=null;if(mode==='live')void refresh(false);}
   }catch{error.textContent='Couldn’t save the task. Try again.';}
   finally{quickSaving=false;}
 }
 function drawQuick(focus=true){
   const d=quickDraft,s=quickStep;quickBody.replaceChildren();$('#quickError').textContent='';
-  const names={details:d.suggestion?'Keep task':'Add task',profile:'Profile',project:'Project',urgency:'Urgency',status:'Status',person:'Delegated to',repeat:'Repeat?',frequency:'How often?',repeatDays:'Which days?',repeatStart:'First date',today:'Add to today’s to-do list?',plan:'Plan for a specific day?',planDate:'Pick a day',finishDone:'Add as completed?'};
+  const names={details:d.onBlockerDone?'Create blocker task':d.suggestion?'Keep task':'Add task',profile:'Profile',project:'Project',urgency:'Urgency',status:'Status',blocker:'What’s blocking it?',person:'Delegated to',checkIn:'Set a check-in date?',checkInDate:'Check-in date',repeat:'Repeat?',frequency:'How often?',repeatDays:'Which days?',repeatStart:'First date',today:'Add to today’s to-do list?',plan:'Plan for a specific day?',planDate:'Pick a day',finishDone:'Add as completed?'};
   quickTitle.textContent=names[s];quickProgress.textContent=s==='details'?'':d.title;
   quickBack.hidden=s==='details';
   if(s==='details'){
@@ -454,10 +549,25 @@ function drawQuick(focus=true){
   }else if(s==='urgency'){
     quickChoices([1,2,3,4,5].map(n=>[n,String(n),d.urgency===n,'tag '+urgencyTone(n)]),v=>{d.urgency=v;quickNext('status');},'quick-five');
   }else if(s==='status'){
-    quickChoices([['open','To do'],['waiting','Blocked'],['delegated','Delegated'],['review','To check'],...(!d.suggestion?[['suggested','Suggestion']]:[]),['done','Completed']].map(([v,t])=>[v,t,d.status===v]),quickStatus);
+    quickChoices([['open','To do'],['waiting','Blocked'],['delegated','Delegated'],['review','To check'],...(!d.suggestion?[['suggested','Suggestion']]:[]),['done','Completed']].filter(([v])=>!d.onBlockerDone||!['suggested','done'].includes(v)).map(([v,t])=>[v,t,d.status===v]),quickStatus);
+  }else if(s==='blocker'){
+    const linked=d.blockedBy&&(d.blockerBatch?.find(c=>c.id===d.blockedBy)?.patch.title||jobs().find(t=>t.id===d.blockedBy)?.title);
+    const next=()=>quickNext(d.onBlockerDone?'today':'repeat');
+    if(linked)quickBody.append(btn('muted-button','Keep blocker: '+linked,next));
+    const choose=(id,batch)=>{d.blockedBy=id;d.blockerBatch=batch;next();};
+    quickBody.append(blockerPicker([d.id,...quickParents.map(p=>p.draft.id),...(editor.open&&editBase?[editBase.id]:[])],t=>choose(t.id,[]),()=>startBlockerWizard(d,choose)));
   }else if(s==='person'){
     if(!peopleNames.length)quickHelp('No names saved. You can add names in Settings → Delegation names, or assign someone later.');
-    quickChoices([...peopleNames.map(n=>[n,n,d.assignee===n]),['','Assign later',false]],n=>{d.assignee=n;quickNext('repeat');});
+    quickChoices([...peopleNames.map(n=>[n,n,d.assignee===n]),['','Assign later',false]],n=>{d.assignee=n;quickNext('checkIn');});
+  }else if(s==='checkIn'){
+    quickHelp(d.due?'Separate from the deadline. Either date can prompt you to check progress.':'Give it a check-in date so it doesn’t get missed.');
+    quickChoices([[true,d.checkIn?'Change check-in date':'Choose check-in date'],...(d.due?[[false,'Use deadline only']]:[]),...(d.checkIn?[['keep','Keep '+detailDate.format(dateAt(d.checkIn))]]:[])],v=>{
+      if(v===true){quickNext('checkInDate');return;}
+      if(v===false)d.checkIn='';
+      quickNext(d.onBlockerDone?'today':'repeat');
+    });
+  }else if(s==='checkInDate'){
+    quickDate(d.checkIn,key=>{d.checkIn=key;quickNext(d.onBlockerDone?'today':'repeat');},{min:OW.dateKey(),caption:'Check-in date'});
   }else if(s==='repeat'){
     quickChoices([[true,'Yes'],[false,'No']],yes=>{if(!yes){d.freq='';d.plan='';}quickNext(yes?'frequency':'today');});
   }else if(s==='frequency'){
@@ -485,20 +595,20 @@ function drawQuick(focus=true){
   if(focus)quickTitle.focus();
 }
 quickBack.addEventListener('click',()=>{if(quickStack.length&&!quickSaving){quickStep=quickStack.pop();quickMonth='';drawQuick();}});
-$('#quickClose').addEventListener('click',()=>{if(!quickSaving)quick.close();});
-quick.addEventListener('cancel',e=>{if(quickSaving)e.preventDefault();});
-quick.addEventListener('close',()=>{if(!quick.open)quickDraft=null;});
+$('#quickClose').addEventListener('click',cancelQuick);
+quick.addEventListener('cancel',e=>{e.preventDefault();cancelQuick();});
+quick.addEventListener('close',()=>{if(!quick.open){quickDraft=null;quickParents=[];}});
 
 function openTask(task=null){
   if(!task){openQuickTask();return;}
   if(!writable())return;
   const {view,id}=route();
-  clearTimeout(editTimer);editBase=task;form.reset();editTags=OW.cleanTags(task.tags);
+  clearTimeout(editTimer);editBase=task;form.reset();editTags=OW.cleanTags(task.tags);editBlocker=task.blockedBy||'';editBlockerBatch=[];
   $('#editTaskTags').replaceChildren(tagFields(editTags,tags=>{editTags=tags;queueTaskEdit();},{open:!!editTags.length}));
   $('#taskSubmit').textContent=task?'Done':'Add task';$('#taskHint').textContent=task?'Changes save automatically.':'';$('.editor-close-text',form).textContent=task?'Close':'Cancel';$('#formError').textContent='';$('#formHeadline').textContent=task?'Edit task':'Add task';
   const info={area:OW.AREAS.includes(view)?view:'work',project:id,urgency:3,status:'open',plan:'',...task};
   if(task)info.urgency=OW.urgency(task);
-  for(const k of ['title','area','urgency','status','plan','due','notes'])if(info[k]!=null)form.elements[k].value=info[k];
+  for(const k of ['title','area','urgency','status','plan','due','notes','checkIn'])if(info[k]!=null)form.elements[k].value=info[k];
   form.elements.frequency.value=info.repeat?(info.repeat.frequency||String(info.repeat.weeks)):'';
   form.elements.repeatStart.value=info.repeat?.start||OW.dateKey();
   for(const cb of form.querySelectorAll('[name=repeatDay]'))cb.checked=!!info.repeat?.days?.includes(Number(cb.value));
@@ -516,18 +626,29 @@ async function saveTask(close=false){
   $('#formError').textContent='';
   const base=editBase;
   if(desired.status==='delegated'&&!desired.assignee&&base?.status!=='delegated'){$('#formError').textContent='Choose who this is delegated to.';return false;}
-  if(desired.status!=='delegated')delete desired.assignee;
-  else if(!desired.assignee&&base?.status==='delegated')delete desired.assignee;
+  if(desired.status==='delegated'&&!OW.validDate(desired.due)&&!OW.validDate(desired.checkIn)&&(base?.status!=='delegated'||base.due||base.checkIn)){
+    $('#formError').textContent='Set a deadline or a check-in date.';return false;
+  }
+  if(desired.status!=='delegated'){delete desired.assignee;delete desired.checkIn;}
+  else if(desired.checkIn!==(base?.checkIn||'')||desired.due!==(base?.due||'')||base?.status!=='delegated')desired.checkedThrough='';
+  if(desired.status==='delegated'&&!desired.assignee&&base?.status==='delegated')delete desired.assignee;
   if(desired.frequency){
     const rule=OW.repeatRule({weeks:Number(desired.frequency),frequency:desired.frequency,days:new FormData(form).getAll('repeatDay').map(Number),start:desired.repeatStart});
     if(!rule){$('#formError').textContent='Choose at least one repeat day and a start date.';return false;}
     desired.repeat=rule;desired.plan='';
     if(desired.status==='done')desired.status='open';
   }else if(base?.repeat)desired.repeat=null;
-  const delta=OW.patchFor(base,desired), id=base?.id||crypto.randomUUID();
+  const id=base?.id||crypto.randomUUID();
+  const staged=desired.status==='waiting'?editBlockerBatch:[];
+  if(desired.status==='waiting'&&(base?.status!=='waiting'||editBlocker!==(base?.blockedBy||''))){
+    if(!batchBlockerValid(id,editBlocker,staged)){$('#formError').textContent='Create or link a blocker before saving as Blocked.';return false;}
+    desired.blockedBy=editBlocker;
+  }
+  const delta=OW.patchFor(base,desired);
   if(Object.keys(delta).length){
     if(desired.status==='done'&&base?.status!=='done'){delta.doneOn=OW.dateKey();delta.doneFrom=base?.status||'open';}
-    if(!await save([{id,patch:delta}],msg=>$('#formError').textContent=msg))return false;
+    if(!await save([...staged,{id,patch:delta}],msg=>$('#formError').textContent=msg))return false;
+    editBlockerBatch=[];
     editBase={...base,...OW.clean(desired),id};
     if(mode==='live')void refresh(false);
   }
@@ -850,6 +971,25 @@ async function resolveInbox(t,keep){
   const ok=await change(t,{status:keep?'open':'dismissed',plan:''},keep?'Kept in '+label(t.area)+'. Not added to Today.':'Dismissed. Not added to your jobs.');
   if(ok&&!keep)offerUndo('Task dismissed.',()=>change(t,{status:t.status,plan:t.plan||''},'Restored to the inbox.'));
 }
+function delegationReminders(all,day,today){
+  return all.flatMap(t=>{
+    const date=OW.delegationCheck(t,day,day===today);
+    return date?[{...t,title:'Check progress: '+t.title,delegatedTask:t,reminderDate:date,urgency:t.due===day?5:OW.urgency(t)}]:[];
+  });
+}
+async function acknowledgeCheckIn(t){
+  const task=jobs().find(x=>x.id===t.id),day=OW.dateKey();
+  if(!task||!OW.delegationCheck(task,day,true))return;
+  const patch={checkedThrough:day};
+  if(task.checkIn&&task.checkIn<=day)patch.checkIn='';
+  if(await change(task,patch,'Check-in marked done. Task is still delegated.')){
+    offerUndo('Check-in marked done.',()=>{
+      const current=jobs().find(x=>x.id===t.id);
+      return current?.status==='delegated'&&current.checkedThrough===day&&current.checkIn===(patch.checkIn??task.checkIn)
+        ?change(current,{checkedThrough:task.checkedThrough||'',checkIn:task.checkIn||''},'Check-in restored.'):true;
+    });
+  }
+}
 function taskRow(t,{candidate=false,historical=false,scheduled=false,planning=false,scope='today',today=OW.dateKey(),sortable=false,manageRepeat=false}={}){
   const row=elm('div','row '+t.area+(t.status==='done'?' done':''));row.dataset.task=t.id;if(candidate||historical)row.classList.add('inbox-row');
   if(candidate){
@@ -864,7 +1004,7 @@ function taskRow(t,{candidate=false,historical=false,scheduled=false,planning=fa
     b.addEventListener('change',()=>{if(b.checked)pickedToday.add(t.id);else pickedToday.delete(t.id);row.classList.toggle('picked',b.checked);updatePlanBar(scope);});row.append(b);
   }
   const body=elm('div','row-body'),meta=elm('div','row-meta');
-  body.append(btn('row-title',t.title,()=>openTask(t.occurrence?tasks.find(x=>x.id===t.id):t)));
+  body.append(btn('row-title',t.title,()=>openTask(t.delegatedTask||(t.occurrence?tasks.find(x=>x.id===t.id):t))));
   if(!OW.AREAS.includes(scope))meta.append(elm('span','tag area',label(t.area)));
   const project=projectFor(t);if(project)meta.append(elm('span','',project.title+(project.status==='dismissed'?' (removed)':'')));
   if(t.status==='done'&&OW.validDate(t.doneOn))meta.append(elm('span','',detailDate.format(dateAt(t.doneOn))));
@@ -874,7 +1014,22 @@ function taskRow(t,{candidate=false,historical=false,scheduled=false,planning=fa
   }
   if(t.status!=='done'&&t.due)meta.append(elm('span','',(t.due<today?'Overdue · ':t.due===today?'Due today':'Due ')+(t.due===today?'':detailDate.format(dateAt(t.due)))));
   else if(t.status!=='done'&&!t.repeat&&t.plan&&t.plan!==today&&!candidate)meta.append(elm('span','','Do '+detailDate.format(dateAt(t.plan))));
-  if(t.status==='delegated')meta.append(elm('span','tag owner-tag',t.assignee||'No person selected'));
+  if(t.status==='waiting'){
+    const {blocker,caption}=blockerLabel(t);
+    const link=btn('blocker-link'+(blocker?.status==='done'?' blocker-ready':''),caption,()=>openTask(blocker||t));
+    meta.append(link);
+    if(blocker?.status==='done')meta.append(btn('muted-button blocker-resume','Move to To do',()=>{
+      const current=jobs().find(x=>x.id===t.id);
+      if(current?.status==='waiting'&&blockerLabel(current).blocker?.status==='done')void change(current,{status:'open'},'Task unblocked.');
+    }));
+  }
+  const dependents=jobs().filter(x=>x.status==='waiting'&&x.blockedBy===t.id).length;
+  if(dependents)meta.append(elm('span','tag repeat-tag','Unblocks '+dependents+(dependents===1?' task':' tasks')));
+  if(t.status==='delegated'){
+    meta.append(elm('span','tag owner-tag',t.assignee||'No person selected'));
+    if(t.reminderDate&&t.reminderDate<today)meta.append(elm('span','','Check-in overdue'));
+    else if(!t.reminderDate&&t.checkIn)meta.append(elm('span','','Check in '+detailDate.format(dateAt(t.checkIn))));
+  }
   if(planning&&canPlan(t,scope)&&OW.isToday(t,today))meta.append(elm('span','tag planned','On Today'));
   if(meta.childElementCount)body.append(meta);
   if(t.tags?.length){const tags=elm('div','task-row-tags');for(const tag of t.tags){const chip=btn('task-tag-chip',tag,()=>openTag(tag));chip.setAttribute('aria-label','Filter by '+tag);tags.append(chip);}body.append(tags);}
@@ -893,20 +1048,32 @@ function taskRow(t,{candidate=false,historical=false,scheduled=false,planning=fa
   const end=elm('div','row-end');
   if(t.status!=='done')end.append(urgencyTag(t));
   const hasOccurrence=!t.repeat||t.status==='done'||OW.isRepeatOccurrence(t,today);
-  if(!candidate&&!historical&&!scheduled&&hasOccurrence){
+  if(t.delegatedTask&&!scheduled){
+    const checked=btn('quiet finish','✓',()=>acknowledgeCheckIn(t));checked.title='Mark check-in done';checked.setAttribute('aria-label','Mark check-in done: '+t.delegatedTask.title);end.append(checked);
+  }
+  if(!t.delegatedTask&&!candidate&&!historical&&!scheduled&&t.status!=='waiting'&&hasOccurrence){
     const done=btn('quiet finish',t.status==='done'?'↶':'✓',()=>toggle(t));
     done.setAttribute('aria-label',(t.status==='done'?'Reopen ':'Complete ')+t.title+(t.occurrence?' · '+detailDate.format(dateAt(t.occurrence)):''));
     done.title=t.status==='done'?'Reopen':'Complete';end.append(done);
   }
   if(manageRepeat&&t.repeat){
-    const remove=btn('quiet','Delete',async()=>{
-      if(!window.confirm('Delete the recurring task “'+t.title+'”? This stops the whole series.'))return;
-      remove.disabled=true;
-      const ok=await change(t,{status:'dismissed'},'Recurring task deleted.');
-      if(ok)offerUndo('Recurring task deleted.',()=>change(t,{status:t.status},'Recurring task restored.'));
-      else remove.disabled=false;
+    const controls=elm('div','repeat-controls');
+    const remove=btn('muted-button repeat-delete','Delete repeat',()=>{
+      controls.replaceChildren(elm('span','subtle','Stop the whole series?'),confirm,cancel);confirm.focus();
     });
-    remove.setAttribute('aria-label','Delete recurring task: '+t.title);end.append(remove);
+    const confirm=btn('muted-button repeat-delete','Delete',async()=>{
+      const current=jobs().find(x=>x.id===t.id);
+      if(!current?.repeat||current.status==='dismissed'){render();return;}
+      confirm.disabled=true;
+      const ok=await change(current,{status:'dismissed'},'Recurring task deleted.');
+      if(ok)offerUndo('Recurring task deleted.',()=>{
+        const latest=jobs().find(x=>x.id===t.id);
+        return latest?.status==='dismissed'?change(latest,{status:current.status,...(current.status==='done'?{doneOn:current.doneOn,doneFrom:current.doneFrom||''}:{})},'Recurring task restored.'):true;
+      });
+      else confirm.disabled=false;
+    });
+    const cancel=btn('quiet','Cancel',()=>{controls.replaceChildren(remove);remove.focus();});
+    remove.setAttribute('aria-label','Delete recurring task: '+t.title);controls.append(remove);body.append(controls);
   }
   if(end.childElementCount)row.append(end);
   if(sortable){const handle=btn('reorder-handle','⠿',()=>{});handle.setAttribute('aria-label','Reorder '+t.title+' (Up or Down arrow)');handle.title='Hold and drag to reorder';row.prepend(handle);}
@@ -1399,7 +1566,7 @@ function tagsView(all,today,key,add){
 function renderDebrief(root,all,today){
   const tomorrow=nextDay(today);
   const completed=OW.archiveRows(all,today).filter(t=>t.doneOn===today&&(!t.occurrence||t.status==='done'&&all.find(x=>x.id===t.id)?.status!=='dismissed')).sort((a,b)=>String(b.updated).localeCompare(String(a.updated))||a.title.localeCompare(b.title));
-  const planned=(day,focus)=>OW.orderToday(all.filter(t=>OW.isToday(t,day)),focus,OW.dayOrders([OW.HEADER,...todayOrderRows],day),today,tagConfig.wfh);
+  const planned=(day,focus)=>OW.orderToday([...all.filter(t=>OW.isToday(t,day)),...delegationReminders(all,day,today)],focus,OW.dayOrders([OW.HEADER,...todayOrderRows],day),today,tagConfig.wfh);
   const heading=header('debrief-heading','End-of-day debrief','today','← Today',taskMetric('Completed today',completed.length,'complete'));
   heading.append(elm('p','subtle',longDate.format(dateAt(today))));
   root.append(heading,
@@ -1432,10 +1599,20 @@ function render(){
     actions.append(inbox,taskMetric('Total Tasks',total,'backlog'),add);
     const tomorrow=!!timelineOffset, shownDay=tomorrow?nextDay(today):today;
     const order=OW.dayOrders([OW.HEADER,...todayOrderRows],shownDay);
-    const planned=OW.orderToday(all.filter(t=>OW.isToday(t,shownDay)),tomorrow?'':renderedFocus,order,today,tagConfig.wfh);
+    const planned=OW.orderToday([...all.filter(t=>OW.isToday(t,shownDay)),...delegationReminders(all,shownDay,today)],tomorrow?'':renderedFocus,order,today,tagConfig.wfh);
     root.append(dayTimeline(shownDay,tomorrow),actions,sections(counts),list(tomorrow?'To do tomorrow':'To do today',planned,
       {today,sortable:!tomorrow,scheduled:tomorrow,button:!tomorrow?btn('muted-button','Debrief',()=>go('debrief')):null,empty:tomorrow?'Nothing planned tomorrow.':'Nothing planned today.'}));
+    const blocked=all.filter(t=>t.status==='waiting');
+    const ready=blocked.filter(t=>blockerLabel(t).blocker?.status==='done').length;
+    if(!tomorrow&&blocked.length)root.append(btn('muted-button blocked-overview'+(ready?' blocker-ready':''),'Blocked · '+blocked.length+(ready?' · '+ready+' ready':''),()=>go('blocked')));
     updateClock();return;
+  }
+  if(view==='blocked'){
+    const blocked=all.filter(t=>t.status==='waiting');
+    const ready=t=>blockerLabel(t).blocker?.status==='done';
+    root.append(header('','Blocked'));
+    if(blocked.some(ready))root.append(list('Ready to unblock',blocked.filter(ready).sort(OW.compare),{today,scheduled:true}));
+    root.append(list('Waiting',blocked.filter(t=>!ready(t)).sort(OW.compare),{today,scheduled:true,empty:'No tasks waiting on a blocker.'}));return;
   }
   if(view==='manage-tags'){root.append(header('','Manage tags','today','← Settings'),manageTags());root.querySelector('.subhead > button')?.addEventListener('click',openSetup);return;}
   if(view==='tags'){root.append(tagsView(all,today,id,add));updatePlanBar('tags');return;}
@@ -1444,7 +1621,7 @@ function render(){
   if(view==='recent'){root.append(recentView());return;}
   if(view==='inbox'){root.append(inboxView(all,today));updateSubmission();updatePlanBar('inbox');return;}
   if(view==='recurring'){
-    root.append(header('','Recurring tasks'),list('Repeat schedules',all.filter(t=>t.repeat&&!['dismissed','done'].includes(t.status)).sort(OW.compare),{today,scheduled:true,manageRepeat:true,empty:'No recurring tasks. Use Add task to make one.'}));return;
+    root.append(header('','Recurring tasks'),list('Repeat schedules',all.filter(t=>t.repeat&&t.status!=='dismissed').sort(OW.compare),{today,scheduled:true,manageRepeat:true,empty:'No recurring tasks. Use Add task to make one.'}));return;
   }
   if(view==='calendar'){
     root.append(header('','Calendar'));
@@ -1686,7 +1863,9 @@ function closeDialog(d){
     if(!form.elements.title.value.trim())form.elements.title.value=editBase.title;
     const incompleteOwner=form.elements.status.value==='delegated'&&!form.elements.assignee.value&&editBase.status!=='delegated';
     const incompleteRule=form.elements.frequency.value&&!OW.repeatRule({weeks:Number(form.elements.frequency.value),frequency:form.elements.frequency.value,days:new FormData(form).getAll('repeatDay').map(Number),start:form.elements.repeatStart.value});
-    if(incompleteOwner||incompleteRule){editor.close();return;}
+    const incompleteBlocker=form.elements.status.value==='waiting'&&(editBase.status!=='waiting'||editBlocker!==(editBase.blockedBy||''))&&!batchBlockerValid(editBase.id,editBlocker,editBlockerBatch);
+    const incompleteCheckIn=form.elements.status.value==='delegated'&&!form.elements.due.value&&!form.elements.checkIn.value&&(editBase.status!=='delegated'||editBase.due||editBase.checkIn);
+    if(incompleteOwner||incompleteRule||incompleteBlocker||incompleteCheckIn){editor.close();return;}
     void saveTask(true);
   }else d.close();
 }

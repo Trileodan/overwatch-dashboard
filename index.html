@@ -10,10 +10,10 @@
 <link rel="icon" type="image/png" sizes="192x192" href="./overwatch-icon-192.png">
 <link rel="apple-touch-icon" href="./overwatch-icon-192.png">
 <link rel="manifest" href="./manifest.webmanifest">
-<link rel="stylesheet" href="./style.css?v=34">
-<script src="./model.js?v=26" defer></script>
+<link rel="stylesheet" href="./style.css?v=35">
+<script src="./model.js?v=35" defer></script>
 <script src="./calendar.js?v=26" defer></script>
-<script src="./app.js?v=31" defer></script>
+<script src="./app.js?v=35" defer></script>
 </head>
 <body>
 <header class="top"><div class="wrap top-in"><button type="button" class="brand" id="brand"><span class="logo" aria-hidden="true">⌁</span> OVERWATCH</button><div class="tools"><span id="syncState" class="sync-state" role="status"></span><span id="mode" class="pill">Demo</span><button type="button" class="quiet" id="reconnect" hidden>Reconnect</button><button type="button" class="quiet" id="settings">Settings</button></div></div></header>
@@ -42,7 +42,8 @@
 <div class="fields"><label>Section<select name="area" aria-label="Section"><option value="work">Work</option><option value="home">Home</option><option value="personal">Personal</option></select></label><label>Project<select name="project"></select></label></div>
 <div class="fields"><label>Urgency<select name="urgency"><option value="5">5 · Urgent</option><option value="4">4 · High</option><option value="3">3 · Normal</option><option value="2">2 · Low</option><option value="1">1 · Whenever</option></select></label><label>Status<select name="status" aria-label="Status"><option value="open">To do</option><option value="waiting">Blocked</option><option value="delegated">Delegated</option><option value="review">Needs a check</option><option value="suggested">Suggestion</option><option value="done">Completed</option></select></label></div>
 <p class="subtle" id="statusHelp" hidden></p>
-<div id="assignment" class="assignment" hidden><label>Delegated to<select name="assignee" aria-label="Delegated to"></select></label><button type="button" class="muted-button" id="editTaskNames">Edit names</button></div>
+<div id="blockerEditor" class="blocker-panel" hidden></div>
+<div id="assignment" class="assignment" hidden><label>Delegated to<select name="assignee" aria-label="Delegated to"></select></label><button type="button" class="muted-button" id="editTaskNames">Edit names</button><label class="check-in-field">Check-in date<input name="checkIn" type="date"></label></div>
 <label>Repeat<select name="frequency" aria-label="Repeat"><option value="">Does not repeat</option><option value="1">Every week</option><option value="2">Every other week</option><option value="daily">Daily</option><option value="monthly">Monthly</option><option value="annual">Annually</option></select></label>
 <fieldset id="repeatFields" hidden><legend id="repeatLegend">On these days</legend><div id="repeatDays"></div><label>Starts on<input name="repeatStart" type="date"></label><p class="subtle" id="repeatDaysHelp">For every other week, choose the first date of the first week you want it to run.</p></fieldset>
 <div id="oneOffPlan"><label class="today-toggle"><input name="addToday" type="checkbox"> To do today</label>

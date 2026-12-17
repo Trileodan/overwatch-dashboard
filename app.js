@@ -18,7 +18,12 @@ function label(s){return {work:'Work',home:'Home',personal:'Personal',wfh:'Work 
 function route(){const [raw,id]=location.hash.slice(1).split('/');const view=['today','archive','calendar','inbox','blocked','recurring','habits','manage-habits','manage-tags','recent','tags','debrief',...OW.AREAS].includes(raw)?raw:'today';if(view==='tags'){try{return {view,id:OW.tagKey(decodeURIComponent(id||''))};}catch{return {view,id:''};}}return {view,id:OW.AREAS.includes(view)&&/^[A-Za-z0-9_-]{1,100}$/.test(id||'')?id:''};}
 function go(view,id=''){const hash='#'+view+(id?'/'+id:'');if(location.hash!==hash)location.hash=hash;else render();}
 function projectList(area){return tasks.filter(t=>t.kind==='project'&&t.area===area&&t.status!=='dismissed').sort(OW.compare);}
+const UNASSIGNED_WORK={id:'work-unassigned',kind:'project',area:'work',title:'Unassigned',urgency:1};
 function projectsFor(area){return projectList(area);}
+function projectContains(task,project,activeProjectIds){
+  if(task.area!==project.area)return false;
+  return project===UNASSIGNED_WORK?!activeProjectIds.has(task.project):task.project===project.id;
+}
 function projectFor(t){return t.project&&tasks.find(p=>p.id===t.project&&p.kind==='project'&&p.area===t.area);}
 function jobs(){return tasks.filter(t=>t.kind!=='project');}
 let config=get(CFG,{}), mode=get(MODE,'demo')==='live'?'live':'demo', tasks=[], events=[], calendars=[], token='', deadline=0, calendarAllowed=false, loading=false, syncing=false, stale=false, seenAt=null, generation=0, selectionVersion=0, pendingRefresh=false, editBase=null, gis=null;
@@ -435,7 +440,7 @@ function cancelQuick(){
 function openQuickTask(suggestion=null){
   if(!writable()||quick.open)return;
   const {view,id}=route();
-  quickDraft={id:crypto.randomUUID(),baseView:view,baseProject:id,title:'',notes:'',due:'',area:'',project:'',urgency:3,status:'open',assignee:'',tags:[],plan:'',freq:'',days:[],repeatStart:OW.dateKey()};
+  quickDraft={id:crypto.randomUUID(),baseView:view,baseProject:view==='work'&&id===UNASSIGNED_WORK.id?'':id,title:'',notes:'',due:'',area:'',project:'',urgency:3,status:'open',assignee:'',tags:[],plan:'',freq:'',days:[],repeatStart:OW.dateKey()};
   if(suggestion){
     const current=jobs().find(t=>t.id===suggestion.id&&t.status==='suggested');
     if(!current)return;
@@ -1661,17 +1666,22 @@ function render(){
     }
     return;
   }
-  const projects=projectsFor(view), current=projects.find(x=>x.id===id),name=current?.title||label(view);
+  const activeProjects=projectsFor(view),activeProjectIds=new Set(activeProjects.map(p=>p.id));
+  const projects=view==='work'?[...activeProjects,UNASSIGNED_WORK]:activeProjects;
+  const current=projects.find(x=>x.id===id), name=current?.title||label(view);
   root.append(header(view,name,current?view:'today',current?'← '+label(view):'← Today',add));
   if(current){
-    const manage=elm('div','project-manage'), edit=btn('muted-button','Edit project',()=>openProject(view,current));
-    manage.append(urgencyTag(current),edit);root.append(manage);
+    const manage=elm('div','project-manage');
+    manage.append(urgencyTag(current));
+    if(current!==UNASSIGNED_WORK)manage.append(btn('muted-button','Edit project',()=>openProject(view,current)));
+    root.append(manage);
   }else{
     if(view==='personal')root.append(btn('muted-button personal-habits','Habits · weekly time',openHabits));
     const heading=elm('div','section-head');heading.append(elm('h2','','Projects'),btn('muted-button','＋ New project',()=>openProject(view)));root.append(heading);
     const grid=elm('div','project-grid');
     for(const pr of projects){
-      const u=OW.urgency(pr),count=all.filter(t=>['open','waiting','delegated'].includes(t.status)&&t.area===view&&t.project===pr.id).length;
+      const u=OW.urgency(pr),states=pr===UNASSIGNED_WORK?['open','waiting','delegated','review']:['open','waiting','delegated'];
+      const count=all.filter(t=>states.includes(t.status)&&projectContains(t,pr,activeProjectIds)).length;
       const b=btn('project '+view+' '+urgencyTone(u),'',()=>go(view,pr.id)), stats=elm('span','project-stats');
       b.setAttribute('aria-label',pr.title+', '+count+(count===1?' job':' jobs')+', urgency '+u+' of 5');
       b.title='Urgency '+u+' of 5 · '+urgencyNames[u];
@@ -1681,8 +1691,8 @@ function render(){
     }
     if(projects.length)root.append(grid);else root.append(elm('p','empty','No projects yet.'));
   }
-  const here=all.filter(t=>t.area===view&&(!current||t.project===current.id));
-  root.append(list(current?'Tasks':'All '+label(view).toLowerCase()+' tasks',here.filter(t=>t.status==='open'&&(!t.repeat||OW.isToday(t,today))).sort(OW.compare),{today,scope:view,planning:true,empty:'No open tasks.'}));
+  const here=all.filter(t=>t.area===view&&(!current||projectContains(t,current,activeProjectIds)));
+  root.append(list(current?'Tasks':'All '+label(view).toLowerCase()+' tasks',here.filter(t=>t.status==='open'&&(current===UNASSIGNED_WORK||!t.repeat||OW.isToday(t,today))).sort(OW.compare),{today,scope:view,planning:true,empty:'No open tasks.'}));
   root.append(planBar(view));updatePlanBar(view);
   for(const [state,help] of [
     ['waiting','Something needs to happen before you can continue.'],

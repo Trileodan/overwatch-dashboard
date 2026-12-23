@@ -10,10 +10,10 @@
 <link rel="icon" type="image/png" sizes="192x192" href="./overwatch-icon-192.png">
 <link rel="apple-touch-icon" href="./overwatch-icon-192.png">
 <link rel="manifest" href="./manifest.webmanifest">
-<link rel="stylesheet" href="./style.css?v=38">
+<link rel="stylesheet" href="./style.css?v=39">
 <script src="./model.js?v=38" defer></script>
 <script src="./calendar.js?v=26" defer></script>
-<script src="./app.js?v=38" defer></script>
+<script src="./app.js?v=39" defer></script>
 </head>
 <body>
 <header class="top"><div class="wrap top-in"><button type="button" class="brand" id="brand"><span class="logo" aria-hidden="true">⌁</span> OVERWATCH</button><div class="tools"><span id="syncState" class="sync-state" role="status"></span><span id="mode" class="pill">Demo</span><button type="button" class="quiet" id="reconnect" hidden>Reconnect</button><button type="button" class="quiet" id="settings">Settings</button></div></div></header>
@@ -59,7 +59,8 @@
 <div class="fields"><label>Profile<select name="area"><option value="work">Work</option><option value="home">Home</option><option value="personal">Personal</option></select></label><label>Purchase project<select name="group"></select></label></div>
 <label>Estimated cost (£, optional)<input name="price" type="number" min="0" max="1000000" step="0.01" inputmode="decimal"></label>
 <label>Notes (optional)<textarea name="notes" maxlength="1400" rows="3"></textarea></label>
-<p class="subtle">Saved separately from your tasks until you choose to buy it.</p>
+<div id="editPurchaseTags"></div>
+<p class="subtle" id="purchaseHelp">Saved separately from your tasks until you choose to buy it.</p>
 <p class="error" id="purchaseError" role="alert"></p>
 <div class="dialog-actions"><button type="button" class="quiet close">Cancel</button><button type="submit" class="primary">Save purchase</button></div>
 </form></dialog>

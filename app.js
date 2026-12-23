@@ -326,7 +326,7 @@ form.elements.plan.addEventListener('change',()=>{
   }
 });
 function availableTags(extra=[]){
-  return OW.cleanTags([...tagConfig.names,...jobs().flatMap(t=>t.tags||[]),...extra],500).sort((a,b)=>a.localeCompare(b,'en-GB'));
+  return OW.cleanTags([...tagConfig.names,...[...jobs(),...purchases()].flatMap(t=>t.tags||[]),...extra],500).sort((a,b)=>a.localeCompare(b,'en-GB'));
 }
 function openTag(tag){go('tags',encodeURIComponent(OW.tagKey(tag)));}
 function tagFields(values,onChange,{open=false}={}){
@@ -1520,16 +1520,16 @@ function manageTags(){
   input.addEventListener('input',()=>{tagManageDraft=input.value;input.setCustomValidity('');});
   const label=elm('label','','Tag name');label.htmlFor=input.id;
   const add=elm('button','muted-button','Add tag');add.type='submit';
-  form.append(label,input,add);panel.append(form,elm('p','subtle','Renaming or removing a tag updates every task that uses it. No tasks are deleted.'));
+  form.append(label,input,add);panel.append(form,elm('p','subtle','Renaming or removing a tag updates tasks and purchases that use it. No items are deleted.'));
   form.addEventListener('submit',e=>{
     e.preventDefault();const name=validate(input);if(!name)return;
     const old=tagManageDraft;tagManageDraft='';
     if(!saveTagOption('',name,'Tag added.'))tagManageDraft=old;else $('#newTagName')?.focus();
   });
   for(const name of names){
-    const key=OW.tagKey(name), count=jobs().filter(t=>t.tags?.some(tag=>OW.tagKey(tag)===key)).length;
+    const key=OW.tagKey(name), matches=t=>t.tags?.some(tag=>OW.tagKey(tag)===key), count=jobs().filter(matches).length, purchaseCount=purchases().filter(matches).length;
     const entry=elm('div','tag-manage-entry'), row=elm('div','tag-manage-row'), title=elm('div','tag-manage-label');
-    title.append(elm('strong','',name),elm('span','subtle',count+(count===1?' task':' tasks')+(key===tagConfig.wfh?' · Work-from-home priority':'')));
+    title.append(elm('strong','',name),elm('span','subtle',count+(count===1?' task':' tasks')+' · '+purchaseCount+(purchaseCount===1?' purchase':' purchases')+(key===tagConfig.wfh?' · Work-from-home priority':'')));
     const rename=btn('muted-button','Rename',()=>{tagEdit={key,mode:'rename',value:name};render();$('#renameTagName')?.focus();$('#renameTagName')?.select();});
     const remove=btn('muted-button','Remove',()=>{tagEdit={key,mode:'remove'};render();$('#cancelTagChange')?.focus();});
     rename.setAttribute('aria-label','Rename '+name);remove.setAttribute('aria-label','Remove '+name);
@@ -1551,7 +1551,7 @@ function manageTags(){
         });
       }else{
         const box=elm('div','tag-remove-confirm');
-        const msg='Remove '+name+' from '+count+(count===1?' task?':' tasks?')+(key===tagConfig.wfh?' Work-from-home blocks will still work, but won’t boost tagged tasks.':'');
+        const msg='Remove '+name+' from '+count+(count===1?' task':' tasks')+' and '+purchaseCount+(purchaseCount===1?' purchase?':' purchases?')+(key===tagConfig.wfh?' Work-from-home blocks will still work, but won’t boost tagged tasks.':'');
         box.append(elm('p','subtle',msg),btn('muted-button','Remove tag',()=>{
           const old=tagEdit;tagEdit=null;
           if(!saveTagOption(name,'','Tag removed. Tasks kept.'))tagEdit=old;else $('#newTagName')?.focus();
@@ -1598,11 +1598,11 @@ function renderDebrief(root,all,today){
     list('To do tomorrow',planned(tomorrow,''),{today,scheduled:true,empty:'Nothing planned tomorrow.'}));
 }
 const purchaseEditor=$('#purchaseEditor'), purchaseForm=$('#purchaseForm'), purchaseProjectEditor=$('#purchaseProjectEditor'), purchaseProjectForm=$('#purchaseProjectForm');
-let purchaseEdit=null,purchaseDraft=null,purchaseCallback=null,purchaseProjectEdit=null,purchaseArea='work',purchaseSearch='';
+let purchaseEdit=null,purchaseDraft=null,purchaseCallback=null,purchaseProjectEdit=null,purchaseArea='work',purchaseSearch='',purchaseTag='',purchaseEditTags=[];
 const purchases=()=>tasks.filter(OW.isPurchase);
 const purchaseGroups=area=>OW.purchaseFolders(tasks,area);
 const purchaseGroup=t=>purchaseGroups(t.area).find(p=>p.id===t.purchaseGroup);
-function purchaseRoute(area='work',group=''){purchaseSearch='';go('purchases',area+(group?'/'+group:''));}
+function purchaseRoute(area='work',group=''){purchaseSearch='';purchaseTag='';go('purchases',area+(group?'/'+group:''));}
 function purchaseOptions(area,selected=''){
   const select=purchaseForm.elements.group;select.replaceChildren();
   for(const [id,title] of [['','Unassigned'],...purchaseGroups(area).map(p=>[p.id,p.title])]){
@@ -1618,7 +1618,8 @@ function openPurchase(item=null,defaults={},callback=null){
   purchaseForm.elements.title.value=purchaseDraft.title||'';purchaseForm.elements.notes.value=purchaseDraft.notes||'';
   purchaseForm.elements.area.value=area;purchaseForm.elements.price.value=purchaseDraft.purchasePrice??'';
   purchaseOptions(area,purchaseDraft.purchaseGroup??(view==='purchases'&&group!=='unassigned'?group:''));
-  purchaseEditor.querySelector('.subtle').textContent=item&&!OW.isPurchase(item)?'Moves this task out of your to-do list and clears its plan and deadline.':'Saved separately from your tasks until you choose to buy it.';purchaseEditor.showModal();purchaseForm.elements.title.focus();
+  purchaseEditTags=OW.cleanTags(purchaseDraft.tags);$('#editPurchaseTags').replaceChildren(tagFields(purchaseEditTags,tags=>{purchaseEditTags=tags;},{open:true}));
+  $('#purchaseHelp').textContent=item&&!OW.isPurchase(item)?'Moves this task out of your to-do list and clears its plan and deadline.':'Saved separately from your tasks until you choose to buy it.';purchaseEditor.showModal();purchaseForm.elements.title.focus();
 }
 purchaseForm.elements.area.addEventListener('change',()=>purchaseOptions(purchaseForm.elements.area.value));
 purchaseForm.addEventListener('submit',e=>{
@@ -1631,7 +1632,7 @@ purchaseForm.addEventListener('submit',e=>{
   if(purchaseEdit&&(!old||old.updated!==purchaseEdit.updated)){$('#purchaseError').textContent='This item changed. Close and reopen it.';return;}
   const patch=OW.clean({title,area,notes:f.notes.value,purchaseGroup:group,purchasePrice:f.price.value===''?null:Number(f.price.value),
     purchase:true,purchaseBought:purchaseEdit?.purchaseBought===true,status:'dismissed',plan:'',due:'',checkIn:'',assignee:'',blockedBy:'',repeat:null,
-    project:purchaseDraft.area===area?purchaseDraft.project||'':'',urgency:purchaseDraft.urgency||3,tags:OW.cleanTags(purchaseDraft.tags)});
+    project:purchaseDraft.area===area?purchaseDraft.project||'':'',urgency:purchaseDraft.urgency||3,tags:purchaseEditTags});
   if(purchaseCallback){const done=purchaseCallback;purchaseEditor.close();done(id,[{id,patch}]);return;}
   if(save([{id,patch}],m=>$('#purchaseError').textContent=m,'Purchase saved.')){purchaseEditor.close();if(mode==='live')void refresh(false);}
 });
@@ -1664,7 +1665,9 @@ function purchaseRow(t){
   const group=purchaseGroup(t);if(group)meta.append(elm('span','',group.title));
   const linked=jobs().filter(x=>x.status==='waiting'&&x.blockedBy===t.id);
   if(linked.length)meta.append(elm('span','tag repeat-tag',(t.purchaseBought?'Ready to unblock ':'Blocks ')+linked.length+(linked.length===1?' task':' tasks')));
-  if(meta.childElementCount)body.append(meta);if(t.notes)body.append(elm('div','row-note',t.notes));
+  if(meta.childElementCount)body.append(meta);
+  if(t.tags?.length){const chips=elm('div','task-row-tags');for(const tag of t.tags){const chip=btn('task-tag-chip',tag,()=>{purchaseTag=OW.tagKey(tag);render();});chip.setAttribute('aria-label','Filter purchases by '+tag);chips.append(chip);}body.append(chips);}
+  if(t.notes)body.append(elm('div','row-note',t.notes));
   if(t.purchaseBought)end.append(btn('muted-button','Reopen',()=>change(t,{purchaseBought:false},'Purchase reopened.')));
   else{
     const buy=btn('muted-button','Bought ✓',async()=>{if(await change(t,{purchaseBought:true},'Marked bought.'))offerUndo('Purchase marked bought.',()=>change(t,{purchaseBought:false},'Purchase reopened.'));});
@@ -1701,16 +1704,21 @@ function purchasesView(area,group){
     }root.append(grid);
   }
   const search=elm('input','purchase-search');search.type='search';search.placeholder='Search purchases';search.setAttribute('aria-label','Search purchases');search.value=purchaseSearch;
-  const content=elm('div');
+  const content=elm('div'), filter=elm('select','purchase-tag-filter');filter.setAttribute('aria-label','Filter purchases by tag');
+  const scoped=purchases().filter(t=>t.area===scope&&(!chosen&&!unassigned||chosen&&t.purchaseGroup===chosen.id||unassigned&&!purchaseGroup(t)));
+  const tags=OW.cleanTags(scoped.flatMap(t=>t.tags||[]),500).sort((a,b)=>a.localeCompare(b,'en-GB'));
+  if(purchaseTag&&!tags.some(t=>OW.tagKey(t)===purchaseTag))purchaseTag='';
+  for(const [value,label] of [['','All tags'],...tags.map(t=>[OW.tagKey(t),t])]){const option=elm('option','',label);option.value=value;filter.append(option);}
+  filter.value=purchaseTag;filter.disabled=!tags.length;
   function draw(){
     content.replaceChildren();
-    const matches=purchases().filter(t=>t.area===scope&&(!chosen&&!unassigned||chosen&&t.purchaseGroup===chosen.id||unassigned&&!purchaseGroup(t))&&[t.title,t.notes,purchaseGroup(t)?.title].join(' ').toLowerCase().includes(purchaseSearch.toLowerCase())).sort(OW.compare);
+    const matches=scoped.filter(t=>(!purchaseTag||t.tags?.some(tag=>OW.tagKey(tag)===purchaseTag))&&[t.title,t.notes,purchaseGroup(t)?.title,...(t.tags||[])].join(' ').toLowerCase().includes(purchaseSearch.toLowerCase())).sort(OW.compare);
     const list=elm('section','list');const head=elm('div','list-head');head.append(elm('h2','','To buy'));list.append(head);
     for(const t of matches.filter(t=>!t.purchaseBought))list.append(purchaseRow(t));
     if(!matches.some(t=>!t.purchaseBought))list.append(elm('p','empty','Nothing to buy here yet.'));content.append(list);
     const bought=matches.filter(t=>t.purchaseBought);if(bought.length){const details=elm('details','disclosure');details.append(elm('summary','','Bought · '+bought.length));for(const t of bought)details.append(purchaseRow(t));content.append(details);}
   }
-  search.addEventListener('input',()=>{purchaseSearch=search.value;draw();});root.append(search,content);draw();return root;
+  search.addEventListener('input',()=>{purchaseSearch=search.value;draw();});filter.addEventListener('change',()=>{purchaseTag=filter.value;draw();});const searchFilters=elm('div','purchase-search-filters');searchFilters.append(search,filter);root.append(searchFilters,content);draw();return root;
 }
 
 function render(){

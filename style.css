@@ -200,3 +200,5 @@ footer{gap:7px;flex-wrap:wrap}.footer-tools{display:flex;align-items:center;gap:
 .purchase-profiles .quick-profile-work{background:#e4efff;color:#254e86}
 .purchase-profiles .quick-profile-home{background:#e1f4e8;color:#256347}
 .purchase-profiles .quick-profile-personal{background:#ffe8eb;color:#8c344a}
+
+.purchase-search-filters{display:grid;grid-template-columns:minmax(0,1fr) minmax(110px,auto);gap:8px;align-items:center;margin:12px 0}.purchase-search-filters .purchase-search{margin:0}.purchase-tag-filter{width:100%;min-height:42px}.purchase-search-filters>*{min-width:0}

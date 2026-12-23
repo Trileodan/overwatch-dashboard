@@ -15,9 +15,9 @@ function btn(cls,txt,action){const b=elm('button',cls,txt);b.type='button';b.add
 function dateAt(d){return new Date(d+'T12:00:00Z');}
 function nextDay(day){return new Date(+dateAt(day)+864e5).toISOString().slice(0,10);}
 function label(s){return {work:'Work',home:'Home',personal:'Personal',wfh:'Work from home',open:'To do',waiting:'Blocked',delegated:'Delegated',review:'Needs a check',done:'Completed'}[s]||s;}
-function route(){const [raw,id]=location.hash.slice(1).split('/');const view=['today','archive','calendar','inbox','blocked','recurring','habits','manage-habits','manage-tags','recent','tags','debrief',...OW.AREAS].includes(raw)?raw:'today';if(view==='tags'){try{return {view,id:OW.tagKey(decodeURIComponent(id||''))};}catch{return {view,id:''};}}return {view,id:OW.AREAS.includes(view)&&/^[A-Za-z0-9_-]{1,100}$/.test(id||'')?id:''};}
+function route(){const [raw,id,group]=location.hash.slice(1).split('/');const view=['today','archive','calendar','inbox','blocked','recurring','habits','manage-habits','manage-tags','recent','tags','debrief','purchases',...OW.AREAS].includes(raw)?raw:'today';if(view==='purchases')return {view,id:OW.AREAS.includes(id)?id:'work',group:/^[A-Za-z0-9_-]{1,100}$/.test(group||'')?group:''};if(view==='tags'){try{return {view,id:OW.tagKey(decodeURIComponent(id||''))};}catch{return {view,id:''};}}return {view,id:OW.AREAS.includes(view)&&/^[A-Za-z0-9_-]{1,100}$/.test(id||'')?id:''};}
 function go(view,id=''){const hash='#'+view+(id?'/'+id:'');if(location.hash!==hash)location.hash=hash;else render();}
-function projectList(area){return tasks.filter(t=>t.kind==='project'&&t.area===area&&t.status!=='dismissed').sort(OW.compare);}
+function projectList(area){return tasks.filter(t=>t.kind==='project'&&!t.purchaseFolder&&t.area===area&&t.status!=='dismissed').sort(OW.compare);}
 const UNASSIGNED_PROJECTS=new Map(OW.AREAS.map(area=>[area,Object.freeze({id:area+'-unassigned',kind:'project',area,title:'Unassigned',urgency:1})]));
 function isUnassignedProject(project){return !!project&&UNASSIGNED_PROJECTS.get(project.area)===project;}
 function projectsFor(area){return projectList(area);}
@@ -26,7 +26,7 @@ function projectContains(task,project,activeProjectIds){
   return isUnassignedProject(project)?!activeProjectIds.has(task.project):task.project===project.id;
 }
 function projectFor(t){return t.project&&tasks.find(p=>p.id===t.project&&p.kind==='project'&&p.area===t.area);}
-function jobs(){return tasks.filter(t=>t.kind!=='project');}
+function jobs(){return tasks.filter(t=>t.kind!=='project'&&!OW.isPurchase(t));}
 let config=get(CFG,{}), mode=get(MODE,'demo')==='live'?'live':'demo', tasks=[], events=[], calendars=[], token='', deadline=0, calendarAllowed=false, loading=false, syncing=false, stale=false, seenAt=null, generation=0, selectionVersion=0, pendingRefresh=false, editBase=null, gis=null;
 const requests=new Map();
 let savedMessage='', lastSavedMs=0;
@@ -184,7 +184,7 @@ function displayRows(rows,mergePending=true){
   ownCalendarEvents=OWCalendar.rows(all);
   todayOrderRows=all.filter(row=>String(row[1]).startsWith(OW.ORDER_ID));
   const taskRows=all.filter(row=>row[1]!==CALENDAR_SNAPSHOT&&!String(row[1]).startsWith(OWCalendar.PREFIX)&&row[1]!==OW.PEOPLE_ID&&!String(row[1]).startsWith(OW.HABIT_ID)&&!String(row[1]).startsWith(OW.BLOCK_ID)&&!String(row[1]).startsWith(OW.ORDER_ID));
-  tasks=OW.fold(taskRows);tagConfig=OW.tagSettings(taskRows);recentJobs=OW.recent(taskRows,tasks);
+  tasks=OW.fold(taskRows);tagConfig=OW.tagSettings(taskRows);recentJobs=OW.recent(taskRows,tasks.filter(t=>!OW.isPurchase(t)));
   week=OW.schedule(all);
   habitLog=OW.habits(all);habitConfig=OW.habitOptions(all);
   const names=OW.people(all);
@@ -360,9 +360,9 @@ let editTags=[], editBlocker='', editBlockerBatch=[];
 const activeBlockerStates=['open','waiting','delegated','review'];
 function setupBlockerValid(parentId,id,staged=[]){
   if(!id||id===parentId)return false;
-  const byId=new Map([...jobs(),...staged.map(c=>({...c.patch,id:c.id}))].map(t=>[t.id,t]));
+  const byId=new Map([...jobs(),...purchases(),...staged.map(c=>({...c.patch,id:c.id}))].map(t=>[t.id,t]));
   const target=byId.get(id);
-  if(!target||target.repeat||!activeBlockerStates.includes(target.status))return false;
+  if(!target||target.repeat||!(OW.isPurchase(target)?!target.purchaseBought:activeBlockerStates.includes(target.status)))return false;
   const seen=new Set([parentId]);
   for(let t=target;t; t=t.status==='waiting'?byId.get(t.blockedBy):null){
     if(seen.has(t.id))return false;
@@ -374,22 +374,24 @@ function batchBlockerValid(parentId,id,staged){
   return setupBlockerValid(parentId,id,staged)&&staged.every(c=>c.patch.status!=='waiting'||setupBlockerValid(c.id,c.patch.blockedBy,staged));
 }
 function blockerLabel(task){
+  const purchase=purchases().find(t=>t.id===task.blockedBy);
+  if(purchase)return {blocker:{...purchase,status:purchase.purchaseBought?'done':'open'},caption:(purchase.purchaseBought?'Purchased: ':'Awaiting purchase: ')+purchase.title};
   const blocker=jobs().find(t=>t.id===task.blockedBy);
   if(!task.blockedBy)return {caption:'Link a blocker'};
   if(!blocker||blocker.status==='dismissed'||blocker.repeat)return {caption:'Blocker unavailable · relink'};
   return {blocker,caption:(blocker.status==='done'?'Blocker complete: ':'Waiting on: ')+blocker.title};
 }
-function blockerPicker(parentIds,choose,create,caption=''){
+function blockerPicker(parentIds,choose,create,caption='',createPurchase=null){
   const panel=elm('div','blocker-picker'), search=elm('input'), results=elm('div','blocker-results');
-  search.type='search';search.placeholder='Search existing tasks';search.setAttribute('aria-label','Search existing tasks');
+  search.type='search';search.placeholder='Search tasks or purchases';search.setAttribute('aria-label','Search tasks or purchases');
   results.setAttribute('aria-label','Matching tasks');
   function draw(){
     const words=search.value.trim().toLocaleLowerCase('en-GB').split(/\s+/);
-    const matches=jobs().filter(t=>parentIds.every(id=>setupBlockerValid(id,t.id))&&words.every(w=>(t.title+' '+label(t.area)+' '+(projectFor(t)?.title||'')).toLocaleLowerCase('en-GB').includes(w))).sort(OW.compare);
+    const matches=[...jobs(),...purchases()].filter(t=>parentIds.every(id=>setupBlockerValid(id,t.id))&&words.every(w=>(t.title+' '+label(t.area)+' '+(projectFor(t)?.title||'')).toLocaleLowerCase('en-GB').includes(w))).sort(OW.compare);
     results.replaceChildren();
     for(const t of matches.slice(0,24)){
       const pick=btn('muted-button blocker-result','',()=>choose(t));
-      pick.append(elm('span','',t.title),elm('small','subtle',label(t.area)+(projectFor(t)?' · '+projectFor(t).title:'')));
+      pick.append(elm('span','',t.title),elm('small','subtle',label(t.area)+(OW.isPurchase(t)?' · Purchase'+(purchaseGroup(t)?' · '+purchaseGroup(t).title:''):(projectFor(t)?' · '+projectFor(t).title:''))));
       results.append(pick);
     }
     if(!matches.length)results.append(elm('p','subtle','No matching one-off tasks.'));
@@ -397,7 +399,7 @@ function blockerPicker(parentIds,choose,create,caption=''){
   }
   search.addEventListener('input',draw);search.addEventListener('keydown',e=>{if(e.key==='Enter')e.preventDefault();});
   if(caption)panel.append(elm('p','blocker-caption',caption));
-  panel.append(btn('primary blocker-new','＋ Create blocker task',create),search,results);draw();return panel;
+  panel.append(btn('primary blocker-new','＋ Create blocker task',create));if(createPurchase)panel.append(btn('muted-button blocker-new','＋ Create purchase',createPurchase));panel.append(search,results);draw();return panel;
 }
 function drawEditBlocker(){
   const panel=$('#blockerEditor');panel.hidden=form.elements.status.value!=='waiting';panel.replaceChildren();
@@ -412,7 +414,7 @@ function drawEditBlocker(){
       startBlockerWizard({area:form.elements.area.value,project:form.elements.project.value},(id,batch)=>{
         if(editor.open&&editBase?.id===parent&&generation===rev){editBlocker=id;editBlockerBatch=batch;drawEditBlocker();queueTaskEdit();}
       });
-    },linked));
+    },linked,()=>openPurchase(null,{area:form.elements.area.value},(id,batch)=>{editBlocker=id;editBlockerBatch=batch;drawEditBlocker();queueTaskEdit();})));
   }
   if(!editBlocker){showPicker();return;}
   panel.append(elm('p','blocker-caption',linked),btn('muted-button','Change blocker',showPicker));
@@ -546,6 +548,13 @@ function drawQuick(focus=true){
     const due=field('Deadline (optional)','input','due',d.due,'date');
     f.append(tagFields(d.tags,tags=>{d.tags=tags;},{open:!!d.tags.length}));
     const next=elm('button','primary quick-continue','Continue');next.type='submit';f.append(next);
+    if(!d.onBlockerDone)f.append(btn('muted-button','Save as purchase',()=>{
+      if(!title.value.trim()){title.focus();$('#quickError').textContent='Give the purchase a name.';return;}
+      const source=d.suggestion&&jobs().find(t=>t.id===d.id);
+      const seed={id:d.id,title:title.value.trim(),notes:notes.value,area:d.area||(OW.AREAS.includes(d.baseView)?d.baseView:'work'),project:d.project||'',urgency:d.urgency,tags:d.tags};
+      if(source&&sourceFrom(source.notes||'')&&!sourceFrom(seed.notes||''))seed.notes=(seed.notes+'\n\nSource: '+sourceFrom(source.notes).url).slice(0,1400);
+      quick.close();openPurchase(null,seed);
+    }));
     f.addEventListener('submit',e=>{e.preventDefault();d.title=title.value.trim();if(!d.title){title.focus();$('#quickError').textContent='Give the task a title.';return;}d.notes=notes.value;d.due=due.value;document.activeElement?.blur();quickNext('profile');});
     quickBody.append(f);
   }else if(s==='profile'){
@@ -557,11 +566,11 @@ function drawQuick(focus=true){
   }else if(s==='status'){
     quickChoices([['open','To do'],['waiting','Blocked'],['delegated','Delegated'],['review','To check'],...(!d.suggestion?[['suggested','Suggestion']]:[]),['done','Completed']].filter(([v])=>!d.onBlockerDone||!['suggested','done'].includes(v)).map(([v,t])=>[v,t,d.status===v]),quickStatus);
   }else if(s==='blocker'){
-    const linked=d.blockedBy&&(d.blockerBatch?.find(c=>c.id===d.blockedBy)?.patch.title||jobs().find(t=>t.id===d.blockedBy)?.title);
+    const linked=d.blockedBy&&(d.blockerBatch?.find(c=>c.id===d.blockedBy)?.patch.title||[...jobs(),...purchases()].find(t=>t.id===d.blockedBy)?.title);
     const next=()=>quickNext(d.onBlockerDone?'today':'repeat');
     if(linked)quickBody.append(btn('muted-button','Keep blocker: '+linked,next));
     const choose=(id,batch)=>{d.blockedBy=id;d.blockerBatch=batch;next();};
-    quickBody.append(blockerPicker([d.id,...quickParents.map(p=>p.draft.id),...(editor.open&&editBase?[editBase.id]:[])],t=>choose(t.id,[]),()=>startBlockerWizard(d,choose)));
+    quickBody.append(blockerPicker([d.id,...quickParents.map(p=>p.draft.id),...(editor.open&&editBase?[editBase.id]:[])],t=>choose(t.id,[]),()=>startBlockerWizard(d,choose),'',()=>openPurchase(null,{area:d.area},choose)));
   }else if(s==='person'){
     if(!peopleNames.length)quickHelp('No names saved. You can add names in Settings → Delegation names, or assign someone later.');
     quickChoices([...peopleNames.map(n=>[n,n,d.assignee===n]),['','Assign later',false]],n=>{d.assignee=n;quickNext('checkIn');});
@@ -608,7 +617,9 @@ quick.addEventListener('close',()=>{if(!quick.open){quickDraft=null;quickParents
 function openTask(task=null){
   if(!task){openQuickTask();return;}
   if(!writable())return;
+  if(OW.isPurchase(task)){openPurchase(task);return;}
   const {view,id}=route();
+  $('#moveToPurchases').hidden=!!task.repeat||!['open','review','suggested'].includes(task.status);
   clearTimeout(editTimer);editBase=task;form.reset();editTags=OW.cleanTags(task.tags);editBlocker=task.blockedBy||'';editBlockerBatch=[];
   $('#editTaskTags').replaceChildren(tagFields(editTags,tags=>{editTags=tags;queueTaskEdit();},{open:!!editTags.length}));
   $('#taskSubmit').textContent=task?'Done':'Add task';$('#taskHint').textContent=task?'Changes save automatically.':'';$('.editor-close-text',form).textContent=task?'Close':'Cancel';$('#formError').textContent='';$('#formHeadline').textContent=task?'Edit task':'Add task';
@@ -669,6 +680,12 @@ function queueTaskEdit(){
 }
 form.addEventListener('input',queueTaskEdit);
 form.addEventListener('change',queueTaskEdit);
+$('#moveToPurchases').addEventListener('click',async()=>{
+  if(!editBase||editBase.repeat||!['open','review','suggested'].includes(editBase.status))return;
+  clearTimeout(editTimer);if(!await saveTask(true))return;
+  const task=tasks.find(t=>t.id===editBase.id);
+  if(task)openPurchase(task);
+});
 function openProject(area,project=null){
   if(!writable())return;
   projectArea=area;projectEditId=project?.id||'';projectForm.reset();
@@ -1022,7 +1039,7 @@ function taskRow(t,{candidate=false,historical=false,scheduled=false,planning=fa
   else if(t.status!=='done'&&!t.repeat&&t.plan&&t.plan!==today&&!candidate)meta.append(elm('span','','Do '+detailDate.format(dateAt(t.plan))));
   if(t.status==='waiting'){
     const {blocker,caption}=blockerLabel(t);
-    const link=btn('blocker-link'+(blocker?.status==='done'?' blocker-ready':''),caption,()=>openTask(blocker||t));
+    const link=btn('blocker-link'+(blocker?.status==='done'?' blocker-ready':''),caption,()=>{const purchase=purchases().find(x=>x.id===t.blockedBy);if(purchase)openPurchase(purchase);else openTask(blocker||t);});
     meta.append(link);
     if(blocker?.status==='done')meta.append(btn('muted-button blocker-resume','Move to To do',()=>{
       const current=jobs().find(x=>x.id===t.id);
@@ -1580,12 +1597,128 @@ function renderDebrief(root,all,today){
     list('Unfinished today',planned(today,renderedFocus),{today,scheduled:true,empty:'Nothing left on Today.'}),
     list('To do tomorrow',planned(tomorrow,''),{today,scheduled:true,empty:'Nothing planned tomorrow.'}));
 }
+const purchaseEditor=$('#purchaseEditor'), purchaseForm=$('#purchaseForm'), purchaseProjectEditor=$('#purchaseProjectEditor'), purchaseProjectForm=$('#purchaseProjectForm');
+let purchaseEdit=null,purchaseDraft=null,purchaseCallback=null,purchaseProjectEdit=null,purchaseArea='work',purchaseSearch='';
+const purchases=()=>tasks.filter(OW.isPurchase);
+const purchaseGroups=area=>OW.purchaseFolders(tasks,area);
+const purchaseGroup=t=>purchaseGroups(t.area).find(p=>p.id===t.purchaseGroup);
+function purchaseRoute(area='work',group=''){purchaseSearch='';go('purchases',area+(group?'/'+group:''));}
+function purchaseOptions(area,selected=''){
+  const select=purchaseForm.elements.group;select.replaceChildren();
+  for(const [id,title] of [['','Unassigned'],...purchaseGroups(area).map(p=>[p.id,p.title])]){
+    const o=elm('option','',title);o.value=id;select.append(o);
+  }
+  select.value=[...select.options].some(o=>o.value===selected)?selected:'';
+}
+function openPurchase(item=null,defaults={},callback=null){
+  if(!writable()||purchaseEditor.open)return;
+  purchaseEdit=item;purchaseDraft={...defaults,...item};purchaseCallback=callback;
+  const {view,id,group}=route(),area=purchaseDraft.area||(OW.AREAS.includes(view)?view:OW.AREAS.includes(id)?id:'work');
+  purchaseForm.reset();$('#purchaseHeading').textContent=item&&!OW.isPurchase(item)?'Move to Purchases':item?'Edit purchase':'Add purchase';$('#purchaseError').textContent='';
+  purchaseForm.elements.title.value=purchaseDraft.title||'';purchaseForm.elements.notes.value=purchaseDraft.notes||'';
+  purchaseForm.elements.area.value=area;purchaseForm.elements.price.value=purchaseDraft.purchasePrice??'';
+  purchaseOptions(area,purchaseDraft.purchaseGroup??(view==='purchases'&&group!=='unassigned'?group:''));
+  purchaseEditor.querySelector('.subtle').textContent=item&&!OW.isPurchase(item)?'Moves this task out of your to-do list and clears its plan and deadline.':'Saved separately from your tasks until you choose to buy it.';purchaseEditor.showModal();purchaseForm.elements.title.focus();
+}
+purchaseForm.elements.area.addEventListener('change',()=>purchaseOptions(purchaseForm.elements.area.value));
+purchaseForm.addEventListener('submit',e=>{
+  e.preventDefault();
+  const f=purchaseForm.elements,title=f.title.value.trim(),area=f.area.value,group=f.group.value;
+  if(!title||!OW.AREAS.includes(area))return;
+  if(group&&!purchaseGroups(area).some(p=>p.id===group)){$('#purchaseError').textContent='Choose an available project.';return;}
+  const id=purchaseEdit?.id||purchaseDraft.id||crypto.randomUUID();
+  const old=tasks.find(t=>t.id===id);
+  if(purchaseEdit&&(!old||old.updated!==purchaseEdit.updated)){$('#purchaseError').textContent='This item changed. Close and reopen it.';return;}
+  const patch=OW.clean({title,area,notes:f.notes.value,purchaseGroup:group,purchasePrice:f.price.value===''?null:Number(f.price.value),
+    purchase:true,purchaseBought:purchaseEdit?.purchaseBought===true,status:'dismissed',plan:'',due:'',checkIn:'',assignee:'',blockedBy:'',repeat:null,
+    project:purchaseDraft.area===area?purchaseDraft.project||'':'',urgency:purchaseDraft.urgency||3,tags:OW.cleanTags(purchaseDraft.tags)});
+  if(purchaseCallback){const done=purchaseCallback;purchaseEditor.close();done(id,[{id,patch}]);return;}
+  if(save([{id,patch}],m=>$('#purchaseError').textContent=m,'Purchase saved.')){purchaseEditor.close();if(mode==='live')void refresh(false);}
+});
+function openPurchaseProject(area,item=null){
+  if(!writable())return;
+  purchaseArea=area;purchaseProjectEdit=item;purchaseProjectForm.reset();
+  $('#purchaseProjectHeading').textContent=item?'Edit purchase project':'New purchase project';$('#purchaseProjectError').textContent='';
+  $('#removePurchaseProject').hidden=!item;purchaseProjectForm.elements.title.value=item?.title||'';purchaseProjectEditor.showModal();
+  purchaseProjectForm.elements.title.focus();
+}
+purchaseProjectForm.addEventListener('submit',e=>{
+  e.preventDefault();const t=purchaseProjectForm.elements.title.value.trim();if(!t)return;
+  if(purchaseGroups(purchaseArea).some(p=>p.id!==purchaseProjectEdit?.id&&p.title.toLowerCase()===t.toLowerCase())){$('#purchaseProjectError').textContent='That project already exists.';return;}
+  const id=purchaseProjectEdit?.id||crypto.randomUUID();
+  if(save([{id,patch:{kind:'project',title:t,area:purchaseArea,status:'dismissed',purchaseFolder:true,purchaseRemoved:false}}],m=>$('#purchaseProjectError').textContent=m,'Purchase project saved.')){
+    purchaseProjectEditor.close();purchaseRoute(purchaseArea,id);if(mode==='live')void refresh(false);
+  }
+});
+$('#removePurchaseProject').addEventListener('click',async()=>{
+  const p=purchaseProjectEdit;if(!p)return;
+  // Items remain in Unassigned; restore the folder to restore their grouping.
+  if(await change(p,{purchaseRemoved:true},'Project removed; purchases kept.')){
+    purchaseProjectEditor.close();purchaseRoute(p.area);offerUndo('Purchase project removed.',()=>change(p,{purchaseRemoved:false},'Project restored.'));
+  }
+});
+function purchaseRow(t){
+  const row=elm('article','row '+t.area+(t.purchaseBought?' done':'')),body=elm('div','row-body'),meta=elm('div','row-meta'),end=elm('div','purchase-row-actions');
+  row.dataset.purchase=t.id;body.append(btn('row-title',t.title,()=>openPurchase(t)));
+  if(t.purchasePrice!=null)meta.append(elm('span','','£'+t.purchasePrice.toLocaleString('en-GB',{minimumFractionDigits:2,maximumFractionDigits:2})));
+  const group=purchaseGroup(t);if(group)meta.append(elm('span','',group.title));
+  const linked=jobs().filter(x=>x.status==='waiting'&&x.blockedBy===t.id);
+  if(linked.length)meta.append(elm('span','tag repeat-tag',(t.purchaseBought?'Ready to unblock ':'Blocks ')+linked.length+(linked.length===1?' task':' tasks')));
+  if(meta.childElementCount)body.append(meta);if(t.notes)body.append(elm('div','row-note',t.notes));
+  if(t.purchaseBought)end.append(btn('muted-button','Reopen',()=>change(t,{purchaseBought:false},'Purchase reopened.')));
+  else{
+    const buy=btn('muted-button','Bought ✓',async()=>{if(await change(t,{purchaseBought:true},'Marked bought.'))offerUndo('Purchase marked bought.',()=>change(t,{purchaseBought:false},'Purchase reopened.'));});
+    const today=btn('muted-button','Add to Today',async()=>{
+      if(await change(t,{purchase:false,purchaseBought:false,status:'open',plan:OW.dateKey(),tags:OW.cleanTags([...(t.tags||[]),'Purchase'])},'Purchase moved to Today.')){
+        timelineOffset=0;go('today');offerUndo('Purchase moved to Today.',()=>change(t,{purchase:true,status:'dismissed',plan:''},'Returned to Purchases.'));
+      }
+    });
+    end.append(buy,today);
+  }
+  const remove=btn('quiet','Remove',async()=>{
+    if(linked.length){status('This purchase is linked to a blocked task. Unlink that task first.','error');return;}
+    if(await change(t,{purchase:false},'Purchase removed.'))offerUndo('Purchase removed.',()=>change(t,{purchase:true},'Purchase restored.'));
+  });end.append(remove);row.append(body,end);return row;
+}
+function purchasesView(area,group){
+  const root=elm('div','purchases-view'),scope=OW.AREAS.includes(area)?area:'work',groups=purchaseGroups(scope);
+  const chosen=groups.find(p=>p.id===group),unassigned=group==='unassigned';
+  const heading=header(scope,chosen?chosen.title:unassigned?'Unassigned':'Purchases',chosen||unassigned?'purchases/'+scope:'today',chosen||unassigned?'← Purchases':'← Today',btn('primary','＋ Add purchase',()=>openPurchase(null,{area:scope,purchaseGroup:chosen?.id||''})));
+  root.append(heading);
+  const filters=elm('div','purchase-profiles');
+  for(const a of OW.AREAS){
+    const count=purchases().filter(t=>t.area===a&&!t.purchaseBought).length;
+    const b=btn('muted-button quick-profile-'+a,label(a)+' · '+count,()=>purchaseRoute(a));b.setAttribute('aria-pressed',String(a===scope));filters.append(b);
+  }root.append(filters);
+  if(chosen)root.append(btn('muted-button','Edit project',()=>openPurchaseProject(scope,chosen)));
+  if(!chosen&&!unassigned){
+    const h=elm('div','section-head');h.append(elm('h2','','Purchase projects'),btn('muted-button','＋ New project',()=>openPurchaseProject(scope)));root.append(h);
+    const grid=elm('div','project-grid');
+    for(const g of [...groups,{id:'unassigned',title:'Unassigned'}]){
+      const n=purchases().filter(t=>t.area===scope&&!t.purchaseBought&&(g.id==='unassigned'?!purchaseGroup(t):t.purchaseGroup===g.id)).length;
+      const b=btn('project '+scope+' '+ 'purchase-project','',()=>purchaseRoute(scope,g.id));
+      b.append(elm('span','project-name',g.title),elm('span','count',String(n)));grid.append(b);
+    }root.append(grid);
+  }
+  const search=elm('input','purchase-search');search.type='search';search.placeholder='Search purchases';search.setAttribute('aria-label','Search purchases');search.value=purchaseSearch;
+  const content=elm('div');
+  function draw(){
+    content.replaceChildren();
+    const matches=purchases().filter(t=>t.area===scope&&(!chosen&&!unassigned||chosen&&t.purchaseGroup===chosen.id||unassigned&&!purchaseGroup(t))&&[t.title,t.notes,purchaseGroup(t)?.title].join(' ').toLowerCase().includes(purchaseSearch.toLowerCase())).sort(OW.compare);
+    const list=elm('section','list');const head=elm('div','list-head');head.append(elm('h2','','To buy'));list.append(head);
+    for(const t of matches.filter(t=>!t.purchaseBought))list.append(purchaseRow(t));
+    if(!matches.some(t=>!t.purchaseBought))list.append(elm('p','empty','Nothing to buy here yet.'));content.append(list);
+    const bought=matches.filter(t=>t.purchaseBought);if(bought.length){const details=elm('details','disclosure');details.append(elm('summary','','Bought · '+bought.length));for(const t of bought)details.append(purchaseRow(t));content.append(details);}
+  }
+  search.addEventListener('input',()=>{purchaseSearch=search.value;draw();});root.append(search,content);draw();return root;
+}
+
 function render(){
   cancelTodayGesture?.();
   const {view,id}=route(),today=OW.dateKey(),root=$('#views');renderedDay=today;renderedFocus=OW.activeArea(week[OW.dayIndex(today)],new Date());root.replaceChildren();
   const isConnected=!!isLive();
   $('#mode').textContent=mode==='demo'?'Demo':isConnected?(seenAt?(stale?'Sync paused':'Live'):'Connecting'):seenAt?'Sync paused':'Locked';
-  syncLabel();$('#refresh').hidden=mode==='demo';$('#archive').hidden=view==='archive';$('#calendar').hidden=view==='calendar';$('#tags').hidden=view==='tags';$('#habits').hidden=view==='habits'||(mode==='live'&&!seenAt&&!runningTimer());
+  syncLabel();$('#refresh').hidden=mode==='demo';$('#archive').hidden=view==='archive';$('#calendar').hidden=view==='calendar';$('#tags').hidden=view==='tags';$('#purchases').hidden=view==='purchases'||(mode==='live'&&!seenAt);
   $('#reconnect').hidden=mode!=='live'||isConnected||!seenAt;
   $('#mode').hidden=!$('#reconnect').hidden;
   if(mode==='live'&&!seenAt){
@@ -1595,6 +1728,7 @@ function render(){
   }
   const add=btn('primary','＋ Add task',()=>openTask(null));
   const all=jobs();
+  if(view==='purchases'){root.append(purchasesView(id,route().group));return;}
   if(view==='debrief'){renderDebrief(root,all,today);return;}
   if(view==='today'){
     const actions=elm('div','today-actions');
@@ -1656,7 +1790,7 @@ function render(){
   if(view==='archive'){
     const done=OW.archiveRows(all,today).sort((a,b)=>b.doneOn.localeCompare(a.doneOn)||String(b.updated).localeCompare(String(a.updated)));
     root.append(header('','Archive'),list('Completed · last 30 days',done,{today,scope:'archive',empty:'No recent completions.'}));
-    const removed=tasks.filter(t=>t.kind==='project'&&t.status==='dismissed').sort(OW.compare);
+    const removed=tasks.filter(t=>t.kind==='project'&&!t.purchaseFolder&&t.status==='dismissed').sort(OW.compare);
     if(removed.length){
       const n=elm('section','list removed-projects'), title=elm('div','list-head');title.append(elm('h2','','Removed projects'));n.append(title);
       for(const p of removed){
@@ -1678,7 +1812,7 @@ function render(){
     if(!isUnassignedProject(current))manage.append(btn('muted-button','Edit project',()=>openProject(view,current)));
     root.append(manage);
   }else{
-    if(view==='personal')root.append(btn('muted-button personal-habits','Habits · weekly time',openHabits));
+    root.append(btn('muted-button profile-purchases','Purchases · '+purchases().filter(t=>t.area===view&&!t.purchaseBought).length,()=>purchaseRoute(view)));
     const heading=elm('div','section-head');heading.append(elm('h2','','Projects'),btn('muted-button','＋ New project',()=>openProject(view)));root.append(heading);
     const grid=elm('div','project-grid');
     for(const pr of projects){
@@ -1852,13 +1986,13 @@ async function copyCalendarEvent(event){
 $('#brand').addEventListener('click',()=>{timelineOffset=0;go('today');});
 $('#archive').addEventListener('click',()=>go('archive'));
 $('#calendar').addEventListener('click',()=>go('calendar'));
-$('#habits').addEventListener('click',openHabits);
+$('#purchases').addEventListener('click',()=>purchaseRoute(OW.AREAS.includes(route().view)?route().view:'work'));
 $('#tags').addEventListener('click',()=>go('tags'));
 $('#settings').addEventListener('click',openSetup);
 $('#settingsBlocks').addEventListener('click',()=>{setup.close();openBlocks(timelineOffset&&route().view==='today'?nextDay(OW.dateKey()):OW.dateKey());});
 $('#settingsPeople').addEventListener('click',()=>{setup.close();openPeople();});
 $('#settingsTags').addEventListener('click',()=>{if(!writable())return;setup.close();tagEdit=null;tagManageDraft='';go('manage-tags');});
-$('#settingsHabits').addEventListener('click',()=>{if(!writable())return;setup.close();habitManageDraft='';go('manage-habits');});
+$('#settingsHabits').addEventListener('click',()=>{if(!writable())return;setup.close();habitOffset=0;go('habits');});
 $('#settingsRepeat').addEventListener('click',()=>{setup.close();go('recurring');});
 setupForm.elements.showDemoEvents.addEventListener('change',()=>{
   if(mode!=='demo')return;
@@ -1881,7 +2015,7 @@ function closeDialog(d){
     void saveTask(true);
   }else d.close();
 }
-for(const d of [editor,setup,projectEditor,blocksDialog,peopleEditor,habitEditor,chatImport,calendarEditor])for(const b of d.querySelectorAll('.close'))b.addEventListener('click',()=>closeDialog(d));
+for(const d of [editor,setup,projectEditor,blocksDialog,peopleEditor,habitEditor,chatImport,calendarEditor,purchaseEditor,purchaseProjectEditor])for(const b of d.querySelectorAll('.close'))b.addEventListener('click',()=>closeDialog(d));
 for(const d of [editor,projectEditor,blocksDialog])d.addEventListener('cancel',e=>{e.preventDefault();closeDialog(d);});
 window.addEventListener('hashchange',render);
 function resume(){

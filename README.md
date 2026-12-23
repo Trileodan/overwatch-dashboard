@@ -201,3 +201,8 @@ the new list. Read-only access or creation of a new file is not a shared write.
 From **Calendar → Add event**, enter a title, day, area and either all-day or a time range. Times use Europe/London. In Live mode the event saves to the private TaskLog and appears in the calendar and the appropriate timeline; Demo stays in this browser.
 
 To copy a saved event, choose **Copy to Google** on its row. The first time, enable the optional Google Calendar copy permission in Settings and reconnect, then choose **Copy to Google** again. Google Calendar API must be enabled for the OAuth client. Copy uses `calendar.events.owned` and creates a private event on the connected account’s primary calendar, without guests or invitations. Google and Overwatch are independent copies; the app does not edit or delete Google events. The original remains saved in Overwatch if the copy fails. No credentials or event details are published with the code.
+
+
+## Purchases (v38)
+
+The Purchases button replaces the Habits shortcut; historical habit data remains accessible in Settings. Purchases are synced through the same private append-only TaskLog. Work, Home and Personal have separate purchase projects, independent of task projects. Purchase records have `purchase:true` and a dismissed backing status, so older task clients and automations never schedule or count them; `purchaseBought` tracks purchase completion. A purchase project is a project with `purchaseFolder:true` and a dismissed backing status. `purchaseGroup` links a purchase to its independent project. Marking an item bought makes any linked blocked task ready to unblock. Add to Today converts the same record to an active task without duplicating it. Ordinary tasks may be moved back through the editor.

@@ -108,6 +108,13 @@ const OW = (() => {
     if (validDate(input.checkedThrough)||input.checkedThrough==='') out.checkedThrough=input.checkedThrough;
     if (Number.isInteger(input.urgency) && input.urgency>=1 && input.urgency<=5) out.urgency=input.urgency;
     if (input.kind==='project'||input.kind==='task') out.kind=input.kind;
+    // Wishlist entries and their folders use a dismissed backing status so older clients
+    // and existing task automations never count or schedule them. These flags distinguish them.
+    for(const key of ['purchase','purchaseBought','purchaseFolder','purchaseRemoved'])
+      if(typeof input[key]==='boolean')out[key]=input[key];
+    if(input.purchaseGroup===''||typeof input.purchaseGroup==='string'&&keyRE.test(input.purchaseGroup))out.purchaseGroup=input.purchaseGroup;
+    if(typeof input.purchasePrice==='number'&&Number.isFinite(input.purchasePrice)&&input.purchasePrice>=0&&input.purchasePrice<=1000000)out.purchasePrice=input.purchasePrice;
+    if(input.purchasePrice===null)out.purchasePrice=null;
     if (input.project===''||keyRE.test(input.project||'')&&typeof input.project==='string') out.project=input.project;
     if (typeof input.blockedBy==='string'&&(input.blockedBy===''||keyRE.test(input.blockedBy))) out.blockedBy=input.blockedBy;
     if (validDate(input.plan)||input.plan==='') out.plan=input.plan;
@@ -235,9 +242,11 @@ const OW = (() => {
     return items.map(t=>[t,rank(t)]).sort(([a,ra],[b,rb])=>
       (pos.get(a.id)??Infinity)-(pos.get(b.id)??Infinity)||compareToday(ra,rb,area,wfh)).map(([t])=>t);
   }
+  function isPurchase(t){return t.kind!=='project'&&t.purchase===true&&t.status==='dismissed';}
+  function purchaseFolders(items,area){return items.filter(t=>t.kind==='project'&&t.purchaseFolder===true&&!t.purchaseRemoved&&t.area===area).sort((a,b)=>a.title.localeCompare(b.title,'en-GB'));}
   function sectionJobCounts(items){
     const counts={work:0,home:0,personal:0};
-    for(const t of items)if(t.kind!=='project'&&AREAS.includes(t.area)&&['open','waiting','delegated'].includes(t.status))counts[t.area]++;
+    for(const t of items)if(t.kind!=='project'&&!isPurchase(t)&&AREAS.includes(t.area)&&['open','waiting','delegated'].includes(t.status))counts[t.area]++;
     return counts;
   }
   function compareToday(a,b,area,wfh='wfh'){
@@ -312,6 +321,6 @@ const OW = (() => {
   function patchFor(old,desired) {
     const patch=clean(desired);return Object.fromEntries(Object.entries(patch).filter(([k,v])=>!old||(k==='repeat'?JSON.stringify(old.repeat??null)!==JSON.stringify(v):k==='tags'?JSON.stringify(old.tags??[])!==JSON.stringify(v):old[k]!==v)));
   }
-  return {HEADER,AREAS,STATUSES,PRIORITIES,TZ,dateKey,validDate,clean,fold,urgency,effectiveUrgency,compare,isToday,delegationCheck,isRepeatOccurrence,archived,minuteOfDay,startOfDay,patchFor,BLOCK_ID,dayIndex,cleanBlocks,schedule,activeArea,compareForPeriod,PEOPLE_ID,DEFAULT_PEOPLE,cleanPerson,people,repeatRule,repeatDay,nextRepeat,archiveRows,compareToday,ORDER_ID,dayOrders,orderToday,sectionJobCounts,recent,habits,HABIT_ID,HABIT_OPTIONS_ID,habitOptions,habitName,habitEntry,addDays,weekStart,STARTER_TAGS,TAGS_ID,tagSettings,tagName,tagKey,cleanTags};
+  return {HEADER,AREAS,STATUSES,PRIORITIES,TZ,dateKey,validDate,clean,fold,urgency,effectiveUrgency,compare,isToday,delegationCheck,isRepeatOccurrence,archived,minuteOfDay,startOfDay,patchFor,BLOCK_ID,dayIndex,cleanBlocks,schedule,activeArea,compareForPeriod,PEOPLE_ID,DEFAULT_PEOPLE,cleanPerson,people,repeatRule,repeatDay,nextRepeat,archiveRows,compareToday,ORDER_ID,dayOrders,orderToday,sectionJobCounts,isPurchase,purchaseFolders,recent,habits,HABIT_ID,HABIT_OPTIONS_ID,habitOptions,habitName,habitEntry,addDays,weekStart,STARTER_TAGS,TAGS_ID,tagSettings,tagName,tagKey,cleanTags};
 })();
 if(typeof module!=='undefined') module.exports=OW;

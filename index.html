@@ -10,16 +10,16 @@
 <link rel="icon" type="image/png" sizes="192x192" href="./overwatch-icon-192.png">
 <link rel="apple-touch-icon" href="./overwatch-icon-192.png">
 <link rel="manifest" href="./manifest.webmanifest">
-<link rel="stylesheet" href="./style.css?v=35">
-<script src="./model.js?v=35" defer></script>
+<link rel="stylesheet" href="./style.css?v=38">
+<script src="./model.js?v=38" defer></script>
 <script src="./calendar.js?v=26" defer></script>
-<script src="./app.js?v=37" defer></script>
+<script src="./app.js?v=38" defer></script>
 </head>
 <body>
 <header class="top"><div class="wrap top-in"><button type="button" class="brand" id="brand"><span class="logo" aria-hidden="true">⌁</span> OVERWATCH</button><div class="tools"><span id="syncState" class="sync-state" role="status"></span><span id="mode" class="pill">Demo</span><button type="button" class="quiet" id="reconnect" hidden>Reconnect</button><button type="button" class="quiet" id="settings">Settings</button></div></div></header>
 <main class="wrap">
 <div id="views"></div>
-<footer aria-label="Dashboard tools"><div class="footer-tools"><button type="button" id="archive" class="tool-button">Archive</button><button type="button" id="calendar" class="tool-button">Calendar</button><button type="button" id="habits" class="tool-button">Habits</button><button type="button" id="tags" class="tool-button">Tags</button></div><button type="button" id="refresh" class="tool-button refresh-tool" hidden>Refresh now</button></footer>
+<footer aria-label="Dashboard tools"><div class="footer-tools"><button type="button" id="archive" class="tool-button">Archive</button><button type="button" id="calendar" class="tool-button">Calendar</button><button type="button" id="purchases" class="tool-button">Purchases</button><button type="button" id="tags" class="tool-button">Tags</button></div><button type="button" id="refresh" class="tool-button refresh-tool" hidden>Refresh now</button></footer>
 <p class="notice" id="notice" role="status" aria-live="polite"></p>
 </main>
 <div class="undo-bar" id="undoBar" hidden><span id="undoText" role="status"></span><button type="button" id="undoAction">Undo</button><button type="button" id="undoClose" aria-label="Dismiss undo">×</button></div>
@@ -52,7 +52,23 @@
 <label>Notes<textarea name="notes" maxlength="1400" rows="2"></textarea></label>
 <div id="editTaskTags"></div>
 <p class="subtle" id="taskHint"></p><p class="error" id="formError" role="alert"></p>
-<div class="dialog-actions"><button type="button" class="quiet close editor-close-text">Cancel</button><button class="primary" id="taskSubmit" type="submit">Add task</button></div></form></dialog>
+<button type="button" id="moveToPurchases" class="muted-button" hidden>Move to Purchases</button><div class="dialog-actions"><button type="button" class="quiet close editor-close-text">Cancel</button><button class="primary" id="taskSubmit" type="submit">Add task</button></div></form></dialog>
+<dialog id="purchaseEditor"><form id="purchaseForm">
+<div class="dialog-head"><h2 id="purchaseHeading">Add purchase</h2><button type="button" class="quiet close" aria-label="Close">×</button></div>
+<label>Item<input name="title" maxlength="180" required></label>
+<div class="fields"><label>Profile<select name="area"><option value="work">Work</option><option value="home">Home</option><option value="personal">Personal</option></select></label><label>Purchase project<select name="group"></select></label></div>
+<label>Estimated cost (£, optional)<input name="price" type="number" min="0" max="1000000" step="0.01" inputmode="decimal"></label>
+<label>Notes (optional)<textarea name="notes" maxlength="1400" rows="3"></textarea></label>
+<p class="subtle">Saved separately from your tasks until you choose to buy it.</p>
+<p class="error" id="purchaseError" role="alert"></p>
+<div class="dialog-actions"><button type="button" class="quiet close">Cancel</button><button type="submit" class="primary">Save purchase</button></div>
+</form></dialog>
+<dialog id="purchaseProjectEditor"><form id="purchaseProjectForm">
+<div class="dialog-head"><h2 id="purchaseProjectHeading">New purchase project</h2><button type="button" class="quiet close" aria-label="Close">×</button></div>
+<label>Project or room<input name="title" maxlength="100" required></label>
+<p class="error" id="purchaseProjectError" role="alert"></p>
+<div class="dialog-actions"><button type="button" id="removePurchaseProject" class="quiet" hidden>Remove project</button><button type="button" class="quiet close">Cancel</button><button type="submit" class="primary">Save project</button></div>
+</form></dialog>
 <dialog id="projectEditor"><form id="projectForm"><div class="dialog-head"><h2 id="projectHeading">New project</h2><button type="button" class="quiet close" aria-label="Close">×</button></div>
 <label>Project name<input name="title" maxlength="100" required></label>
 <label>Project urgency<select name="urgency" aria-label="Project urgency"><option value="5">5 · Urgent</option><option value="4">4 · High</option><option value="3" selected>3 · Normal</option><option value="2">2 · Low</option><option value="1">1 · Whenever</option></select></label>
@@ -97,7 +113,7 @@
 <div class="dialog-actions"><button type="button" class="quiet close">Cancel</button><button type="submit" class="primary">Save event</button></div>
 </form></dialog>
 <dialog id="setup"><form id="setupForm"><div class="dialog-head"><h2>Settings</h2><button type="button" class="quiet close" aria-label="Close">×</button></div>
-<div id="settingsTools" class="settings-tools"><button type="button" class="muted-button" id="settingsBlocks">Edit time blocks</button><button type="button" class="muted-button" id="settingsPeople">Delegation names</button><button type="button" class="muted-button" id="settingsRepeat">Recurring tasks</button><button type="button" class="muted-button" id="settingsHabits">Manage habits</button><button type="button" class="muted-button" id="settingsTags">Manage tags</button></div><label id="sampleSetting" class="line-label"><input name="showDemoEvents" type="checkbox"> Show sample calendar events</label>
+<div id="settingsTools" class="settings-tools"><button type="button" class="muted-button" id="settingsBlocks">Edit time blocks</button><button type="button" class="muted-button" id="settingsPeople">Delegation names</button><button type="button" class="muted-button" id="settingsRepeat">Recurring tasks</button><button type="button" class="muted-button" id="settingsHabits">Habit history</button><button type="button" class="muted-button" id="settingsTags">Manage tags</button></div><label id="sampleSetting" class="line-label"><input name="showDemoEvents" type="checkbox"> Show sample calendar events</label>
 <p>The demo is only on this browser. Live mode reads and writes your private Google Sheet and can display selected Google calendars. No task or calendar data is published to GitHub.</p>
 <label>Google OAuth web client ID<input name="client" placeholder="…apps.googleusercontent.com" autocomplete="off"></label>
 <label>Private spreadsheet ID or URL<input name="sheet" autocomplete="off"></label>

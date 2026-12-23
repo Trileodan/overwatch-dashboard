@@ -184,3 +184,19 @@ footer{gap:7px;flex-wrap:wrap}.footer-tools{display:flex;align-items:center;gap:
 .repeat-delete{border-color:#e4bebf;background:#fff1f2;color:#8d2f39;min-height:40px;padding:7px 11px}
 
 .check-in-field{grid-column:1/-1}
+
+
+/* Separate shopping backlog */
+.purchase-profiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:12px 0}
+.purchase-profiles button{min-height:48px;font-weight:700;border:1px solid transparent}
+.purchase-profiles button[aria-pressed=true]{border-color:currentColor;box-shadow:inset 0 0 0 1px currentColor}
+.profile-purchases{width:100%;min-height:48px;margin:8px 0 12px;font-weight:700}
+.purchase-project{min-height:76px;display:flex;justify-content:space-between;align-items:center}
+.purchase-search{width:100%;margin:12px 0;padding:12px}
+.purchase-row-actions{display:flex;gap:7px;flex-wrap:wrap;justify-content:flex-end;align-items:center}
+.purchase-row-actions button{min-height:40px;white-space:nowrap}
+.purchase-project.work{background:#dbeafe;color:#1e3a5f}.purchase-project.home{background:#dcfce7;color:#14532d}.purchase-project.personal{background:#fee2e2;color:#7f1d1d}
+@media(max-width:600px){.purchases-view .row{flex-wrap:wrap}.purchase-row-actions{width:100%;justify-content:flex-start;padding-left:0}.purchase-row-actions button{flex:1}.purchase-profiles button{padding:9px 3px}.purchases-view .project-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.purchase-profiles .quick-profile-work{background:#e4efff;color:#254e86}
+.purchase-profiles .quick-profile-home{background:#e1f4e8;color:#256347}
+.purchase-profiles .quick-profile-personal{background:#ffe8eb;color:#8c344a}
